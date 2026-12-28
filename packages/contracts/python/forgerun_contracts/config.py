@@ -17,7 +17,7 @@ class Settings(BaseSettings):
         description="Async PostgreSQL connection URI for SQLAlchemy/asyncpg",
     )
     DATABASE_URL_SYNC: str = Field(
-        default="postgresql://forgerun:forgerun_dev_password@localhost:5432/forgerun",
+        default="postgresql+psycopg2://forgerun:forgerun_dev_password@localhost:5432/forgerun",
         description="Synchronous PostgreSQL connection URI for Alembic migrations",
     )
 
@@ -51,8 +51,8 @@ class Settings(BaseSettings):
 
     # Sandbox / Execution Policy
     SANDBOX_RUNTIME_CLASS: str = Field(
-        default="runc",
-        description="RuntimeClass for Kubernetes Jobs (runsc in production, runc in local dev)",
+        default="gvisor",
+        description="RuntimeClass for Kubernetes Jobs (gvisor in production; runc only for explicit local dev)",
     )
     DEFAULT_TIME_LIMIT_MS: int = Field(default=2000, ge=100, le=60000)
     DEFAULT_MEMORY_LIMIT_MB: int = Field(default=256, ge=16, le=2048)

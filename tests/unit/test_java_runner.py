@@ -1,7 +1,15 @@
+import shutil
+
+import pytest
 from forgerun_contracts.enums import Verdict
 
 from runner.adapters.java_adapter import execute_java_submission
 from runner.core.models import ExecutionLimits, TestCase
+
+pytestmark = pytest.mark.skipif(
+    shutil.which("javac") is None or shutil.which("java") is None,
+    reason="Java JDK (javac/java) is not installed on this host; verified via runner/images/java Docker image",
+)
 
 SAMPLE_TESTS = [
     TestCase(input="2 7 11 15\n9\n", expected_output="0 1"),

@@ -24,10 +24,11 @@ spec:
       runtimeClassName: gvisor
       restartPolicy: Never
       automountServiceAccountToken: false
+      shareProcessNamespace: false
       hostNetwork: false
       hostPID: false
       hostIPC: false
-      
+
       # Node isolation: Dedicated runner node pool with taint & toleration
       nodeSelector:
         dedicated: runner
@@ -39,21 +40,63 @@ spec:
 
       securityContext:
         runAsNonRoot: true
-        runAsUser: 65534 # nobody
-        runAsGroup: 65534
-        fsGroup: 65534
+        runAsUser: 10001 # runner (aligned with runner/images/*/Dockerfile)
+        runAsGroup: 10001
+        fsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
 
       containers:
-        - name: runner
-          image: "${RUNNER_IMAGE_URI}" # Immutable tag e.g. ecr.aws/forgerun/runner-python:sha-da51613
+        # Trusted judge sidecar: holds /run/forgerun/attempt.json (hidden tests) and NEVER executes user code.
+        - name: judge
+          image: "${RUNNER_IMAGE_URI}" # Immutable digest e.g. <registry>/forgerun/runner-python@sha256:<digest>
           imagePullPolicy: IfNotPresent
           command:
             - "/usr/local/bin/forgerun-runner"
+            - "--mode"
+            - "judge"
             - "--attempt-id"
             - "${ATTEMPT_ID}"
-          
+            - "--input-file"
+            - "/run/forgerun/attempt.json"
+            - "--socket"
+            - "/ipc/judge.sock"
+
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "64Mi"
+              ephemeral-storage: "64Mi"
+            limits:
+              cpu: "100m"
+              memory: "128Mi"
+              ephemeral-storage: "128Mi"
+
+          volumeMounts:
+            - name: payload
+              mountPath: /run/forgerun
+              readOnly: true
+            - name: ipc
+              mountPath: /ipc
+
+        # Untrusted sandbox container: compiles and executes user code with NO access to hidden tests.
+        - name: sandbox
+          image: "${RUNNER_IMAGE_URI}" # Same immutable digest
+          imagePullPolicy: IfNotPresent
+          command:
+            - "/usr/local/bin/forgerun-runner"
+            - "--mode"
+            - "sandbox"
+            - "--socket"
+            - "/ipc/judge.sock"
+
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -76,6 +119,8 @@ spec:
               mountPath: /workspace
             - name: tmp
               mountPath: /tmp
+            - name: ipc
+              mountPath: /ipc
 
       volumes:
         - name: workspace
@@ -85,3 +130,11 @@ spec:
           emptyDir:
             medium: Memory
             sizeLimit: "64Mi"
+        - name: ipc
+          emptyDir:
+            medium: Memory
+            sizeLimit: "16Mi"
+        - name: payload
+          configMap:
+            name: "runner-payload-${ATTEMPT_ID}"
+            defaultMode: 0440

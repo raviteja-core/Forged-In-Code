@@ -59,5 +59,5 @@ def test_valid_settings_defaults():
         JWT_SECRET="0123456789abcdef0123456789abcdef0123456789abcdef",
     )
     assert settings.DEFAULT_TIME_LIMIT_MS == 2000
-    assert settings.SANDBOX_RUNTIME_CLASS in ("runc", "runsc")
+    assert settings.SANDBOX_RUNTIME_CLASS == "gvisor"
     assert settings.KAFKA_TOPIC_SUBMISSION_CREATED == "forge.submission.created.v1"

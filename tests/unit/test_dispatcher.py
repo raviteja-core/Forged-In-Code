@@ -1,3 +1,6 @@
+import shutil
+
+import pytest
 from forgerun_contracts.enums import Language, Verdict
 
 from runner.core.models import ExecutionLimits, TestCase
@@ -20,6 +23,10 @@ def test_dispatcher_cpp():
     assert res.verdict == Verdict.ACCEPTED
 
 
+@pytest.mark.skipif(
+    shutil.which("javac") is None or shutil.which("java") is None,
+    reason="Java JDK (javac/java) is not installed on this host; verified via runner/images/java Docker image",
+)
 def test_dispatcher_java():
     code = 'public class Solution { public static void main(String[] args) { System.out.println("0 1"); } }'
     res = execute_submission(Language.JAVA, code, SAMPLE_TESTS, ExecutionLimits())
