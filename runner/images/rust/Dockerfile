@@ -1,10 +1,11 @@
 # ForgeRun Rust Sandbox Runner Image
 # Build from repository root: docker build -f runner/images/rust/Dockerfile -t forgerun-runner-rust:dev .
 # Must be launched hardened: --network none --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 64 --user 10001:10001
-FROM rust:1.80-slim-bookworm@sha256:907ff4b3ee7df57149ffee04f606e0a08b9b2ed3507f00a19cf3c9c0f74b7681
+FROM rust:1.90-slim-bookworm@sha256:64232e656c058f4468e8d024e990acff04f0fd5a5c0a88a574dc37773d7325c9
 
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends python3 python3-venv && \
+    DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 python3-venv && \
     python3 -m venv /opt/forgerun-venv && \
     /opt/forgerun-venv/bin/pip install --no-cache-dir pydantic==2.14.4 && \
     /opt/forgerun-venv/bin/pip uninstall -y setuptools && \

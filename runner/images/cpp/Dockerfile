@@ -1,14 +1,12 @@
-# ForgeRun C++ Sandbox Runner Image
+# ForgeRun C++ Sandbox Runner Image (minimal Debian slim + g++ without buildpack-deps/ImageMagick bloat)
 # Build from repository root: docker build -f runner/images/cpp/Dockerfile -t forgerun-runner-cpp:dev .
 # Must be launched hardened: --network none --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 64 --user 10001:10001
-FROM gcc:12-bookworm@sha256:e56b7ce32fedffbaa1646113c482ec411079e577e1f59b5017c61670802d49e1
+FROM python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2
 
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends python3 python3-venv && \
-    python3 -m venv /opt/forgerun-venv && \
-    /opt/forgerun-venv/bin/pip install --no-cache-dir pydantic==2.14.4 && \
-    /opt/forgerun-venv/bin/pip uninstall -y setuptools && \
-    rm -f /usr/share/python-wheels/setuptools-*.whl && \
+    DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends g++ && \
+    pip install --no-cache-dir pydantic==2.14.4 && \
     rm -rf /var/lib/apt/lists/* /root/.cache
 
 RUN groupadd -g 10001 runner && \
@@ -21,8 +19,8 @@ RUN groupadd -g 10001 runner && \
 COPY runner /opt/forgerun/runner
 COPY packages/contracts/python/forgerun_contracts/enums.py /opt/forgerun/packages/contracts/python/forgerun_contracts/enums.py
 RUN printf 'from forgerun_contracts.enums import FailureType, Language, Verdict\n__all__ = ["FailureType", "Language", "Verdict"]\n' > /opt/forgerun/packages/contracts/python/forgerun_contracts/__init__.py && \
-    printf '#!/bin/sh\nexec /opt/forgerun-venv/bin/python3 /opt/forgerun/runner/entrypoint.py "$@"\n' > /usr/local/bin/forgerun-runner && \
-    chmod 755 /opt/forgerun/runner/entrypoint.py /usr/local/bin/forgerun-runner
+    chmod 755 /opt/forgerun/runner/entrypoint.py && \
+    ln -sf /opt/forgerun/runner/entrypoint.py /usr/local/bin/forgerun-runner
 
 RUN rm -rf /usr/bin/chfn /usr/bin/chsh /usr/bin/passwd && \
     find / -xdev \( -perm -4000 -o -perm -2000 \) -type f -exec chmod a-s {} + || true

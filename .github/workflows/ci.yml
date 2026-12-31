@@ -225,7 +225,12 @@ jobs:
         run: pytest services/api/tests/ -v
 
       - name: Run unit tests
-        run: pytest tests/unit/ -v
+        run: |
+          if ! unshare --map-user=65534 --map-group=65534 -n -- true 2>/dev/null; then
+            echo "::notice::Host unshare lacks --map-user=65534 (util-linux < 2.40); disabling unshare only for ephemeral CI unit test fixtures."
+            export FORGERUN_DISABLE_UNSHARE=1
+          fi
+          pytest tests/unit/ -v
 
       - name: Run integration tests
         run: pytest tests/integration/ -v
@@ -268,7 +273,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Build real forgerun-scheduler binary
-        run: cargo build --release --bin forgerun-scheduler
+        run: cargo build --bin forgerun-scheduler
 
       - name: Start Compose infrastructure (Postgres, Redis, Redpanda)
         run: |
@@ -317,7 +322,7 @@ jobs:
 
       - name: Start forgerun-scheduler and wait for health check
         run: |
-          ./target/release/forgerun-scheduler > scheduler.log 2>&1 &
+          ./target/debug/forgerun-scheduler > scheduler.log 2>&1 &
           echo "SCHEDULER_PID=$!" >> "$GITHUB_ENV"
           for i in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:9100/healthz > /dev/null; then
@@ -421,7 +426,7 @@ jobs:
             --memory 1g \
             --user 10001:10001 \
             -v "${PWD}/tests/security:/opt/forgerun/tests/security:ro" \
-            --tmpfs /workspace:rw,nosuid,nodev,uid=10001,gid=10001,mode=0700 \
+            --tmpfs /workspace:rw,exec,nosuid,nodev,uid=10001,gid=10001,mode=0700 \
             --tmpfs /tmp:rw,nosuid,nodev,uid=10001,gid=10001,mode=0700 \
             forgerun-security-suite:ci \
             pytest -o cache_dir=/tmp/.pytest_cache tests/security/ -v -k "not test_fork_bomb_mitigated"
