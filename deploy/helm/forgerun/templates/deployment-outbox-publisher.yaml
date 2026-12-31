@@ -1,0 +1,110 @@
+{{- if .Values.services.outboxPublisher.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: forgerun-outbox-publisher
+  namespace: {{ .Values.namespaces.control }}
+  labels:
+    {{- include "forgerun.labels" . | nindent 4 }}
+    app.kubernetes.io/component: outbox-publisher
+spec:
+  replicas: {{ .Values.services.outboxPublisher.replicaCount }}
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      {{- include "forgerun.selectorLabels" (dict "Release" .Release "component" "outbox-publisher") | nindent 6 }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        {{- include "forgerun.labels" . | nindent 8 }}
+        app.kubernetes.io/component: outbox-publisher
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: "/metrics"
+        prometheus.io/port: {{ .Values.services.outboxPublisher.metricsPort | quote }}
+    spec:
+      serviceAccountName: forgerun-outbox-publisher
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ .Values.services.outboxPublisher.terminationGracePeriodSeconds }}
+      nodeSelector:
+        {{- toYaml .Values.controlNodeSelector | nindent 8 }}
+      {{- with .Values.controlTolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- include "forgerun.podSecurityContext" . | nindent 8 }}
+      {{- include "forgerun.topologySpread" (dict "root" . "component" "outbox-publisher") | nindent 6 }}
+      containers:
+        - name: outbox-publisher
+          image: {{ include "forgerun.requireDigestImage" (dict "registry" .Values.global.registry "image" .Values.services.outboxPublisher.image "name" "services.outboxPublisher.image") | quote }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          ports:
+            - name: metrics
+              containerPort: {{ .Values.services.outboxPublisher.metricsPort }}
+              protocol: TCP
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: "forgerun-outbox-publisher"
+            - name: OUTBOX_METRICS_ADDR
+              value: {{ printf "0.0.0.0:%v" .Values.services.outboxPublisher.metricsPort | quote }}
+          envFrom:
+            - configMapRef:
+                name: forgerun-common-config
+            - secretRef:
+                name: {{ .Values.secrets.existingSecret }}
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          securityContext:
+            {{- include "forgerun.containerSecurityContext" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.services.outboxPublisher.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: "32Mi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: forgerun-outbox-publisher
+  namespace: {{ .Values.namespaces.control }}
+  labels:
+    {{- include "forgerun.labels" . | nindent 4 }}
+    app.kubernetes.io/component: outbox-publisher
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "forgerun.selectorLabels" (dict "Release" .Release "component" "outbox-publisher") | nindent 4 }}
+  ports:
+    - name: metrics
+      port: {{ .Values.services.outboxPublisher.metricsPort }}
+      targetPort: metrics
+      protocol: TCP
+{{- end }}

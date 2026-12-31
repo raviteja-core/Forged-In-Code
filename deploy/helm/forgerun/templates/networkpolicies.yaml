@@ -1,0 +1,200 @@
+{{- if .Values.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: runner-default-deny-all
+  namespace: {{ .Values.namespaces.runner }}
+  labels:
+    app.kubernetes.io/name: forgerun
+    app.kubernetes.io/component: sandbox-network-policy
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+spec:
+  # Namespace-wide default deny for every pod in forge-runner
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress: []
+  egress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: runner-complete-isolation
+  namespace: {{ .Values.namespaces.runner }}
+  labels:
+    app.kubernetes.io/name: forgerun
+    app.kubernetes.io/component: sandbox-network-policy
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: sandbox-runner
+  policyTypes:
+    - Ingress
+    - Egress
+  # Deny ALL incoming traffic to sandbox pods
+  ingress: []
+  # Deny ALL outbound traffic (no internet, no VPC, no DNS, no metadata endpoint)
+  egress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: control-plane-internal-policy
+  namespace: {{ .Values.namespaces.control }}
+  labels:
+    {{- include "forgerun.labels" . | nindent 4 }}
+    app.kubernetes.io/component: control-plane-network-policy
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/part-of: forgerun-control
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Allow API traffic from ingress controller / ALB target pods
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.namespaces.ingress }}
+      ports:
+        - protocol: TCP
+          port: 8000
+        - protocol: TCP
+          port: 8080
+    # Allow intra-namespace traffic (e.g. web proxy -> api)
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/part-of: forgerun-control
+      ports:
+        - protocol: TCP
+          port: 8000
+    # Allow Prometheus scraping across all ForgeRun service metrics ports
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.namespaces.observability }}
+      ports:
+        - protocol: TCP
+          port: 8000 # api
+        - protocol: TCP
+          port: 9100 # scheduler
+        - protocol: TCP
+          port: 9101 # outbox-publisher
+        - protocol: TCP
+          port: 9102 # execution-controller
+        - protocol: TCP
+          port: 9103 # result-collector
+  egress:
+    # Allow cluster DNS queries
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Allow in-cluster data-plane access (PostgreSQL, Kafka, Redis)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.namespaces.data }}
+      ports:
+        - protocol: TCP
+          port: 5432
+        - protocol: TCP
+          port: 9092
+        - protocol: TCP
+          port: 6379
+    # Allow OTLP telemetry export to OpenTelemetry Collector
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.namespaces.observability }}
+      ports:
+        - protocol: TCP
+          port: 4317
+        - protocol: TCP
+          port: 4318
+    # Allow intra-namespace calls (e.g. web -> api)
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/part-of: forgerun-control
+      ports:
+        - protocol: TCP
+          port: 8000
+    {{- if .Values.networkPolicy.rdsCidrs }}
+    - to:
+        {{- range .Values.networkPolicy.rdsCidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 5432
+    {{- end }}
+    {{- if .Values.networkPolicy.redisCidrs }}
+    - to:
+        {{- range .Values.networkPolicy.redisCidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 6379
+    {{- end }}
+    {{- if .Values.networkPolicy.kafkaCidrs }}
+    - to:
+        {{- range .Values.networkPolicy.kafkaCidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 9092
+        - protocol: TCP
+          port: 9094
+    {{- end }}
+    # Allow HTTPS egress for AWS API endpoints (Secrets Manager / S3 / STS / KMS)
+    # and in-cluster HTTPS Kubernetes API endpoint. TCP 6443 is scoped strictly to execution-controller below.
+    - to:
+        {{- range .Values.networkPolicy.kubeApiCidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: execution-controller-kube-api-egress
+  namespace: {{ .Values.namespaces.control }}
+  labels:
+    {{- include "forgerun.labels" . | nindent 4 }}
+    app.kubernetes.io/component: execution-controller
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/part-of: forgerun-control
+      app.kubernetes.io/component: execution-controller
+  policyTypes:
+    - Egress
+  egress:
+    # Restrict direct TCP 6443 Kubernetes API egress strictly to execution-controller pods
+    - to:
+        {{- range .Values.networkPolicy.kubeApiCidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 6443
+{{- end }}

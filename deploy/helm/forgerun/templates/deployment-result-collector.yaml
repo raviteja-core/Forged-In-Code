@@ -1,0 +1,110 @@
+{{- if .Values.services.resultCollector.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: forgerun-result-collector
+  namespace: {{ .Values.namespaces.control }}
+  labels:
+    {{- include "forgerun.labels" . | nindent 4 }}
+    app.kubernetes.io/component: result-collector
+spec:
+  replicas: {{ .Values.services.resultCollector.replicaCount }}
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      {{- include "forgerun.selectorLabels" (dict "Release" .Release "component" "result-collector") | nindent 6 }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        {{- include "forgerun.labels" . | nindent 8 }}
+        app.kubernetes.io/component: result-collector
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: "/metrics"
+        prometheus.io/port: {{ .Values.services.resultCollector.metricsPort | quote }}
+    spec:
+      serviceAccountName: forgerun-result-collector
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ .Values.services.resultCollector.terminationGracePeriodSeconds }}
+      nodeSelector:
+        {{- toYaml .Values.controlNodeSelector | nindent 8 }}
+      {{- with .Values.controlTolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- include "forgerun.podSecurityContext" . | nindent 8 }}
+      {{- include "forgerun.topologySpread" (dict "root" . "component" "result-collector") | nindent 6 }}
+      containers:
+        - name: result-collector
+          image: {{ include "forgerun.requireDigestImage" (dict "registry" .Values.global.registry "image" .Values.services.resultCollector.image "name" "services.resultCollector.image") | quote }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          ports:
+            - name: metrics
+              containerPort: {{ .Values.services.resultCollector.metricsPort }}
+              protocol: TCP
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: "forgerun-result-collector"
+            - name: COLLECTOR_METRICS_ADDR
+              value: {{ printf "0.0.0.0:%v" .Values.services.resultCollector.metricsPort | quote }}
+          envFrom:
+            - configMapRef:
+                name: forgerun-common-config
+            - secretRef:
+                name: {{ .Values.secrets.existingSecret }}
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          securityContext:
+            {{- include "forgerun.containerSecurityContext" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.services.resultCollector.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: "64Mi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: forgerun-result-collector
+  namespace: {{ .Values.namespaces.control }}
+  labels:
+    {{- include "forgerun.labels" . | nindent 4 }}
+    app.kubernetes.io/component: result-collector
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "forgerun.selectorLabels" (dict "Release" .Release "component" "result-collector") | nindent 4 }}
+  ports:
+    - name: metrics
+      port: {{ .Values.services.resultCollector.metricsPort }}
+      targetPort: metrics
+      protocol: TCP
+{{- end }}

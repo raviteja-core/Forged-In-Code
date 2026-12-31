@@ -1,0 +1,329 @@
+# ForgeRun base Helm values.
+# SECURITY: Every image MUST be pinned by an immutable @sha256:<64-hex> digest.
+# Mutable tags such as "latest", "main", "master", or missing digests cause template rendering to fail.
+
+global:
+  registry: "000000000000.dkr.ecr.us-east-1.amazonaws.com"
+  environment: "dev"
+  imagePullPolicy: "IfNotPresent"
+  imagePullSecrets: []
+  # Shared non-root UID/GID aligned with runner/images/*/Dockerfile
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+
+namespaces:
+  create: true
+  control: "forge-control"
+  runner: "forge-runner"
+  observability: "forge-observability"
+  data: "forge-data"
+  ingress: "ingress-nginx"
+
+runner:
+  runtimeClassName: "gvisor"
+  handler: "runsc"
+  createRuntimeClass: true
+  nodeSelector:
+    dedicated: "runner"
+    sandbox.forgerun.io/gvisor-enabled: "true"
+  tolerations:
+    - key: "dedicated"
+      operator: "Equal"
+      value: "runner"
+      effect: "NoSchedule"
+  overhead:
+    cpu: "50m"
+    memory: "32Mi"
+  quota:
+    pods: "100"
+    requestsCpu: "50"
+    requestsMemory: "100Gi"
+    limitsCpu: "100"
+    limitsMemory: "200Gi"
+    requestsEphemeralStorage: "50Gi"
+    limitsEphemeralStorage: "100Gi"
+  limitRange:
+    defaultCpu: "1000m"
+    defaultMemory: "512Mi"
+    defaultEphemeralStorage: "500Mi"
+    defaultRequestCpu: "250m"
+    defaultRequestMemory: "128Mi"
+    defaultRequestEphemeralStorage: "100Mi"
+    maxCpu: "2000m"
+    maxMemory: "2Gi"
+    maxEphemeralStorage: "2Gi"
+    minCpu: "50m"
+    minMemory: "32Mi"
+  # Immutable runner language image digests passed to execution-controller via ConfigMap.
+  # CI/CD injects real digests via --set runner.images.<lang>.digest=sha256:<64-hex>.
+  images:
+    python:
+      repository: "forgerun/runner-python"
+      tag: ""
+      digest: ""
+    cpp:
+      repository: "forgerun/runner-cpp"
+      tag: ""
+      digest: ""
+    java:
+      repository: "forgerun/runner-java"
+      tag: ""
+      digest: ""
+    rust:
+      repository: "forgerun/runner-rust"
+      tag: ""
+      digest: ""
+
+config:
+  corsAllowOrigins: "https://forgerun.example.com"
+  kafkaBrokers: "kafka.forge-data.svc.cluster.local:9092"
+  kafkaTopics:
+    submissionCreated: "forge.submission.created.v1"
+    executionScheduled: "forge.execution.scheduled.v1"
+    executionStarted: "forge.execution.started.v1"
+    executionCompleted: "forge.execution.completed.v1"
+    executionFailed: "forge.execution.failed.v1"
+    deadletter: "forge.deadletter.v1"
+  awsRegion: "us-east-1"
+  s3Bucket: ""
+  jwtIssuer: "forgerun.io"
+  jwtAudience: "forgerun-api"
+  otelExporterEndpoint: "http://otel-collector.forge-observability.svc.cluster.local:4317"
+  logLevel: "INFO"
+  defaultTimeLimitMs: "2000"
+  defaultMemoryLimitMb: "256"
+  maxOutputBytes: "65536"
+  maxConcurrentAttempts: "50"
+  executionBackend: "kubernetes"
+
+# Secrets MUST NEVER be hardcoded in values files.
+# Either reference an existing Kubernetes Secret OR enable External Secrets Operator.
+secrets:
+  existingSecret: "forgerun-runtime-secrets"
+  externalSecrets:
+    enabled: false
+    refreshInterval: "1h"
+    secretStoreRef:
+      name: "aws-secretsmanager"
+      kind: "ClusterSecretStore"
+    remoteKeys:
+      databaseUrl: "forgerun/dev/database-url"
+      databaseUrlSync: "forgerun/dev/database-url-sync"
+      redisUrl: "forgerun/dev/redis-url"
+      jwtSecret: "forgerun/dev/jwt-secret"
+
+networkPolicy:
+  enabled: true
+  # Optional VPC CIDR allowlists for managed RDS/ElastiCache/MSK outside forge-data namespace.
+  rdsCidrs: []
+  redisCidrs: []
+  kafkaCidrs: []
+  # Restrict egress to Kubernetes API server CIDR when known (defaults to VPC/cluster /0 on 443/6443).
+  kubeApiCidrs:
+    - "0.0.0.0/0"
+
+services:
+  api:
+    enabled: true
+    replicaCount: 2
+    port: 8000
+    terminationGracePeriodSeconds: 30
+    image:
+      repository: "forgerun/api"
+      tag: ""
+      digest: ""
+    resources:
+      requests:
+        cpu: "250m"
+        memory: "256Mi"
+      limits:
+        cpu: "1000m"
+        memory: "1Gi"
+    pdb:
+      enabled: true
+      minAvailable: 1
+    autoscaling:
+      enabled: false
+      minReplicas: 2
+      maxReplicas: 10
+      targetCPUUtilizationPercentage: 70
+    keda:
+      enabled: false
+    podIdentityRoleArn: ""
+
+  scheduler:
+    enabled: true
+    replicaCount: 2
+    metricsPort: 9100
+    terminationGracePeriodSeconds: 30
+    image:
+      repository: "forgerun/scheduler"
+      tag: ""
+      digest: ""
+    env:
+      partition: "0"
+      agingMaxBonus: "50"
+      agingIntervalSecs: "5"
+      agingStep: "5"
+      perUserMaxConcurrency: "2"
+      globalMaxConcurrency: "50"
+      perUserPendingLimit: "100"
+      groupId: "forgerun-scheduler"
+    resources:
+      requests:
+        cpu: "200m"
+        memory: "128Mi"
+      limits:
+        cpu: "1000m"
+        memory: "512Mi"
+    pdb:
+      enabled: true
+      minAvailable: 1
+    autoscaling:
+      enabled: false
+      minReplicas: 2
+      maxReplicas: 6
+      targetCPUUtilizationPercentage: 70
+    keda:
+      enabled: false
+      lagThreshold: "50"
+      minReplicaCount: 2
+      maxReplicaCount: 8
+    podIdentityRoleArn: ""
+
+  executionController:
+    enabled: true
+    replicaCount: 2
+    metricsPort: 9102
+    terminationGracePeriodSeconds: 45
+    image:
+      repository: "forgerun/execution-controller"
+      tag: ""
+      digest: ""
+    resources:
+      requests:
+        cpu: "200m"
+        memory: "256Mi"
+      limits:
+        cpu: "1000m"
+        memory: "1Gi"
+    pdb:
+      enabled: true
+      minAvailable: 1
+    autoscaling:
+      enabled: false
+      minReplicas: 2
+      maxReplicas: 6
+      targetCPUUtilizationPercentage: 70
+    keda:
+      enabled: false
+      lagThreshold: "20"
+      minReplicaCount: 2
+      maxReplicaCount: 8
+    podIdentityRoleArn: ""
+
+  resultCollector:
+    enabled: true
+    replicaCount: 2
+    metricsPort: 9103
+    terminationGracePeriodSeconds: 45
+    image:
+      repository: "forgerun/result-collector"
+      tag: ""
+      digest: ""
+    resources:
+      requests:
+        cpu: "150m"
+        memory: "192Mi"
+      limits:
+        cpu: "750m"
+        memory: "768Mi"
+    pdb:
+      enabled: true
+      minAvailable: 1
+    autoscaling:
+      enabled: false
+      minReplicas: 2
+      maxReplicas: 6
+      targetCPUUtilizationPercentage: 70
+    keda:
+      enabled: false
+      lagThreshold: "25"
+      minReplicaCount: 2
+      maxReplicaCount: 8
+    podIdentityRoleArn: ""
+
+  outboxPublisher:
+    enabled: true
+    replicaCount: 2
+    metricsPort: 9101
+    terminationGracePeriodSeconds: 30
+    image:
+      repository: "forgerun/outbox-publisher"
+      tag: ""
+      digest: ""
+    resources:
+      requests:
+        cpu: "100m"
+        memory: "128Mi"
+      limits:
+        cpu: "500m"
+        memory: "512Mi"
+    pdb:
+      enabled: true
+      minAvailable: 1
+    autoscaling:
+      enabled: false
+      minReplicas: 2
+      maxReplicas: 4
+      targetCPUUtilizationPercentage: 70
+    keda:
+      enabled: false
+    podIdentityRoleArn: ""
+
+  web:
+    enabled: true
+    replicaCount: 2
+    port: 8080
+    terminationGracePeriodSeconds: 15
+    image:
+      repository: "forgerun/web"
+      tag: ""
+      digest: ""
+    resources:
+      requests:
+        cpu: "50m"
+        memory: "64Mi"
+      limits:
+        cpu: "250m"
+        memory: "256Mi"
+    pdb:
+      enabled: true
+      minAvailable: 1
+    autoscaling:
+      enabled: false
+      minReplicas: 2
+      maxReplicas: 6
+      targetCPUUtilizationPercentage: 75
+    keda:
+      enabled: false
+
+controlNodeSelector:
+  forgerun.io/node-pool: "control"
+
+controlTolerations: []
+
+ingress:
+  enabled: true
+  className: "alb"
+  host: "forgerun.example.com"
+  annotations:
+    alb.ingress.kubernetes.io/scheme: "internet-facing"
+    alb.ingress.kubernetes.io/target-type: "ip"
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443},{"HTTP":80}]'
+    alb.ingress.kubernetes.io/ssl-redirect: "443"
+    alb.ingress.kubernetes.io/healthcheck-path: "/healthz"
+  tls:
+    enabled: true
+    secretName: ""

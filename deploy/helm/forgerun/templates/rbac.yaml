@@ -1,0 +1,104 @@
+# Least-privilege ServiceAccounts for control-plane workloads.
+# NOTE: No ServiceAccount is created for sandbox Pods in forge-runner;
+# they run with automountServiceAccountToken: false and zero AWS/Kubernetes permissions.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: forgerun-api
+  namespace: {{ .Values.namespaces.control }}
+  labels:
+    {{- include "forgerun.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: forgerun-scheduler
+  namespace: {{ .Values.namespaces.control }}
+  labels:
+    {{- include "forgerun.labels" . | nindent 4 }}
+    app.kubernetes.io/component: scheduler
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: forgerun-execution-controller
+  namespace: {{ .Values.namespaces.control }}
+  labels:
+    {{- include "forgerun.labels" . | nindent 4 }}
+    app.kubernetes.io/component: execution-controller
+# Pod spec explicitly mounts token only for execution-controller so it can manage Jobs in forge-runner.
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: forgerun-result-collector
+  namespace: {{ .Values.namespaces.control }}
+  labels:
+    {{- include "forgerun.labels" . | nindent 4 }}
+    app.kubernetes.io/component: result-collector
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: forgerun-outbox-publisher
+  namespace: {{ .Values.namespaces.control }}
+  labels:
+    {{- include "forgerun.labels" . | nindent 4 }}
+    app.kubernetes.io/component: outbox-publisher
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: forgerun-web
+  namespace: {{ .Values.namespaces.control }}
+  labels:
+    {{- include "forgerun.labels" . | nindent 4 }}
+    app.kubernetes.io/component: web
+automountServiceAccountToken: false
+---
+# Scoped strictly to forge-runner: ONLY Jobs, Pods, ConfigMaps, and Pod logs.
+# Explicitly NO cluster-admin, NO Secrets access, NO pods/exec, NO wildcards.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: forgerun-execution-controller-runner
+  namespace: {{ .Values.namespaces.runner }}
+  labels:
+    {{- include "forgerun.labels" . | nindent 4 }}
+    app.kubernetes.io/component: execution-controller
+rules:
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list", "watch", "create", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "create", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: forgerun-execution-controller-runner
+  namespace: {{ .Values.namespaces.runner }}
+  labels:
+    {{- include "forgerun.labels" . | nindent 4 }}
+    app.kubernetes.io/component: execution-controller
+subjects:
+  - kind: ServiceAccount
+    name: forgerun-execution-controller
+    namespace: {{ .Values.namespaces.control }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: forgerun-execution-controller-runner

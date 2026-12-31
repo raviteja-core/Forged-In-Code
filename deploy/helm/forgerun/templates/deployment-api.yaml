@@ -1,0 +1,114 @@
+{{- if .Values.services.api.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: forgerun-api
+  namespace: {{ .Values.namespaces.control }}
+  labels:
+    {{- include "forgerun.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  replicas: {{ .Values.services.api.replicaCount }}
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      {{- include "forgerun.selectorLabels" (dict "Release" .Release "component" "api") | nindent 6 }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        {{- include "forgerun.labels" . | nindent 8 }}
+        app.kubernetes.io/component: api
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: "/metrics"
+        prometheus.io/port: {{ .Values.services.api.port | quote }}
+    spec:
+      serviceAccountName: forgerun-api
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ .Values.services.api.terminationGracePeriodSeconds }}
+      nodeSelector:
+        {{- toYaml .Values.controlNodeSelector | nindent 8 }}
+      {{- with .Values.controlTolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- include "forgerun.podSecurityContext" . | nindent 8 }}
+      {{- include "forgerun.topologySpread" (dict "root" . "component" "api") | nindent 6 }}
+      containers:
+        - name: api
+          image: {{ include "forgerun.requireDigestImage" (dict "registry" .Values.global.registry "image" .Values.services.api.image "name" "services.api.image") | quote }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.services.api.port }}
+              protocol: TCP
+          env:
+            - name: ENVIRONMENT
+              value: {{ .Values.global.environment | quote }}
+            - name: CORS_ALLOW_ORIGINS
+              value: {{ .Values.config.corsAllowOrigins | quote }}
+            - name: OTEL_SERVICE_NAME
+              value: "forgerun-api"
+            - name: SANDBOX_RUNTIME_CLASS
+              value: {{ .Values.runner.runtimeClassName | quote }}
+          envFrom:
+            - configMapRef:
+                name: forgerun-common-config
+            - secretRef:
+                name: {{ .Values.secrets.existingSecret }}
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          securityContext:
+            {{- include "forgerun.containerSecurityContext" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.services.api.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: "64Mi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: forgerun-api
+  namespace: {{ .Values.namespaces.control }}
+  labels:
+    {{- include "forgerun.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "forgerun.selectorLabels" (dict "Release" .Release "component" "api") | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.services.api.port }}
+      targetPort: http
+      protocol: TCP
+{{- end }}

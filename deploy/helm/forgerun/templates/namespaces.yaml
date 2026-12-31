@@ -1,0 +1,50 @@
+{{- if .Values.namespaces.create }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.namespaces.control }}
+  labels:
+    {{- include "forgerun.labels" . | nindent 4 }}
+    app.kubernetes.io/component: control-plane
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: v1.31
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: v1.31
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: v1.31
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.namespaces.runner }}
+  labels:
+    app.kubernetes.io/name: forgerun
+    app.kubernetes.io/component: sandbox-workloads
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    forgerun.io/environment: {{ .Values.global.environment | quote }}
+    # Enforce Kubernetes Restricted Pod Security Standards pinned to v1.31
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: v1.31
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: v1.31
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: v1.31
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.namespaces.observability }}
+  labels:
+    app.kubernetes.io/name: forgerun
+    app.kubernetes.io/component: observability
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.namespaces.data }}
+  labels:
+    app.kubernetes.io/name: forgerun
+    app.kubernetes.io/component: data-plane
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+{{- end }}

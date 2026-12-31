@@ -1,0 +1,7 @@
+aws_region                       = "us-east-1"
+vpc_cidr                         = "10.30.0.0/16"
+artifacts_bucket_name            = "forgerun-staging-artifacts-<account-id>"
+github_repository                = "<org>/Forged-In-Code"
+create_github_oidc_provider      = false
+existing_github_oidc_provider_arn = "arn:aws:iam::<account-id>:oidc-provider/token.actions.githubusercontent.com"
+gvisor_release_tag               = "20241118.0"

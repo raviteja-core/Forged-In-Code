@@ -1,0 +1,9 @@
+apiVersion: v2
+name: forgerun
+description: Production Helm chart for the ForgeRun Distributed Code Execution and Judge Platform
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.31.0-0"
+maintainers:
+  - name: ForgeRun Platform Team

@@ -1,0 +1,64 @@
+# Staging overrides.
+# Inject immutable digests from CI/CD:
+#   helm upgrade --install forgerun deploy/helm/forgerun -f deploy/helm/forgerun/values-staging.yaml \
+#     --set global.registry=<account>.dkr.ecr.us-east-1.amazonaws.com \
+#     --set services.api.image.digest=sha256:<64-hex> ...
+
+global:
+  environment: "staging"
+
+runner:
+  runtimeClassName: "gvisor"
+  quota:
+    pods: "80"
+    requestsCpu: "40"
+    requestsMemory: "80Gi"
+    limitsCpu: "80"
+    limitsMemory: "160Gi"
+
+config:
+  corsAllowOrigins: "https://staging.forgerun.example.com"
+  logLevel: "INFO"
+  maxConcurrentAttempts: "40"
+
+secrets:
+  externalSecrets:
+    enabled: true
+    remoteKeys:
+      databaseUrl: "forgerun/staging/database-url"
+      databaseUrlSync: "forgerun/staging/database-url-sync"
+      redisUrl: "forgerun/staging/redis-url"
+      jwtSecret: "forgerun/staging/jwt-secret"
+
+services:
+  api:
+    replicaCount: 2
+    autoscaling:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 6
+  scheduler:
+    replicaCount: 2
+    autoscaling:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 4
+  executionController:
+    replicaCount: 2
+  resultCollector:
+    replicaCount: 2
+  outboxPublisher:
+    replicaCount: 2
+  web:
+    replicaCount: 2
+
+ingress:
+  enabled: true
+  host: "staging.forgerun.example.com"
+  annotations:
+    alb.ingress.kubernetes.io/scheme: "internet-facing"
+    alb.ingress.kubernetes.io/target-type: "ip"
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443},{"HTTP":80}]'
+    alb.ingress.kubernetes.io/ssl-redirect: "443"
+    alb.ingress.kubernetes.io/ssl-policy: "ELBSecurityPolicy-TLS13-1-2-2021-06"
+    alb.ingress.kubernetes.io/healthcheck-path: "/healthz"

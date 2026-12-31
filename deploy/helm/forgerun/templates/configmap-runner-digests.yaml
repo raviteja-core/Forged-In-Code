@@ -1,0 +1,45 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: forgerun-runner-images
+  namespace: {{ .Values.namespaces.control }}
+  labels:
+    {{- include "forgerun.labels" . | nindent 4 }}
+    app.kubernetes.io/component: execution-controller
+data:
+  EXECUTION_BACKEND: {{ .Values.config.executionBackend | quote }}
+  RUNNER_NAMESPACE: {{ .Values.namespaces.runner | quote }}
+  RUNNER_RUNTIME_CLASS: {{ .Values.runner.runtimeClassName | quote }}
+  SANDBOX_RUNTIME_CLASS: {{ .Values.runner.runtimeClassName | quote }}
+  RUNNER_IMAGE_PYTHON: {{ include "forgerun.requireDigestImage" (dict "registry" .Values.global.registry "image" .Values.runner.images.python "name" "runner.images.python") | quote }}
+  RUNNER_IMAGE_CPP: {{ include "forgerun.requireDigestImage" (dict "registry" .Values.global.registry "image" .Values.runner.images.cpp "name" "runner.images.cpp") | quote }}
+  RUNNER_IMAGE_JAVA: {{ include "forgerun.requireDigestImage" (dict "registry" .Values.global.registry "image" .Values.runner.images.java "name" "runner.images.java") | quote }}
+  RUNNER_IMAGE_RUST: {{ include "forgerun.requireDigestImage" (dict "registry" .Values.global.registry "image" .Values.runner.images.rust "name" "runner.images.rust") | quote }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: forgerun-common-config
+  namespace: {{ .Values.namespaces.control }}
+  labels:
+    {{- include "forgerun.labels" . | nindent 4 }}
+data:
+  ENVIRONMENT: {{ .Values.global.environment | quote }}
+  CORS_ALLOW_ORIGINS: {{ .Values.config.corsAllowOrigins | quote }}
+  KAFKA_BROKERS: {{ .Values.config.kafkaBrokers | quote }}
+  KAFKA_TOPIC_SUBMISSION_CREATED: {{ .Values.config.kafkaTopics.submissionCreated | quote }}
+  KAFKA_TOPIC_EXECUTION_SCHEDULED: {{ .Values.config.kafkaTopics.executionScheduled | quote }}
+  KAFKA_TOPIC_EXECUTION_STARTED: {{ .Values.config.kafkaTopics.executionStarted | quote }}
+  KAFKA_TOPIC_EXECUTION_COMPLETED: {{ .Values.config.kafkaTopics.executionCompleted | quote }}
+  KAFKA_TOPIC_EXECUTION_FAILED: {{ .Values.config.kafkaTopics.executionFailed | quote }}
+  KAFKA_TOPIC_DEADLETTER: {{ .Values.config.kafkaTopics.deadletter | quote }}
+  AWS_REGION: {{ .Values.config.awsRegion | quote }}
+  S3_BUCKET: {{ .Values.config.s3Bucket | quote }}
+  JWT_ISSUER: {{ .Values.config.jwtIssuer | quote }}
+  JWT_AUDIENCE: {{ .Values.config.jwtAudience | quote }}
+  OTEL_EXPORTER_OTLP_ENDPOINT: {{ .Values.config.otelExporterEndpoint | quote }}
+  LOG_LEVEL: {{ .Values.config.logLevel | quote }}
+  DEFAULT_TIME_LIMIT_MS: {{ .Values.config.defaultTimeLimitMs | quote }}
+  DEFAULT_MEMORY_LIMIT_MB: {{ .Values.config.defaultMemoryLimitMb | quote }}
+  MAX_OUTPUT_BYTES: {{ .Values.config.maxOutputBytes | quote }}
+  MAX_CONCURRENT_ATTEMPTS: {{ .Values.config.maxConcurrentAttempts | quote }}

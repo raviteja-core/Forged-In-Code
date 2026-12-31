@@ -1,0 +1,26 @@
+{{- $services := list
+  (dict "name" "api" "cfg" .Values.services.api)
+  (dict "name" "scheduler" "cfg" .Values.services.scheduler)
+  (dict "name" "execution-controller" "cfg" .Values.services.executionController)
+  (dict "name" "result-collector" "cfg" .Values.services.resultCollector)
+  (dict "name" "outbox-publisher" "cfg" .Values.services.outboxPublisher)
+  (dict "name" "web" "cfg" .Values.services.web)
+-}}
+{{- range $svc := $services }}
+{{- if and $svc.cfg.enabled $svc.cfg.pdb.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: forgerun-{{ $svc.name }}
+  namespace: {{ $.Values.namespaces.control }}
+  labels:
+    {{- include "forgerun.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $svc.name }}
+spec:
+  minAvailable: {{ $svc.cfg.pdb.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "forgerun.selectorLabels" (dict "Release" $.Release "component" $svc.name) | nindent 6 }}
+{{- end }}
+{{- end }}

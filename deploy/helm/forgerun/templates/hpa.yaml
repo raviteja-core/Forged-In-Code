@@ -1,0 +1,70 @@
+{{- /*
+HorizontalPodAutoscaler (CPU-based) OR KEDA ScaledObject (Kafka lag-based).
+Never enable both autoscaling and keda on the same Deployment simultaneously.
+*/ -}}
+{{- $services := list
+  (dict "name" "api" "cfg" .Values.services.api "topic" "" "group" "")
+  (dict "name" "scheduler" "cfg" .Values.services.scheduler "topic" .Values.config.kafkaTopics.submissionCreated "group" .Values.services.scheduler.env.groupId)
+  (dict "name" "execution-controller" "cfg" .Values.services.executionController "topic" .Values.config.kafkaTopics.executionScheduled "group" "forgerun-execution-controller")
+  (dict "name" "result-collector" "cfg" .Values.services.resultCollector "topic" "" "group" "")
+  (dict "name" "outbox-publisher" "cfg" .Values.services.outboxPublisher "topic" "" "group" "")
+  (dict "name" "web" "cfg" .Values.services.web "topic" "" "group" "")
+-}}
+{{- range $svc := $services }}
+{{- if and $svc.cfg.enabled $svc.cfg.keda.enabled (not $svc.topic) }}
+  {{- fail (printf "forgerun: keda Kafka trigger cannot be enabled on %s (not a standalone Kafka consumer)" $svc.name) -}}
+{{- end }}
+{{- if and $svc.cfg.enabled $svc.cfg.keda.enabled $svc.cfg.autoscaling.enabled }}
+  {{- fail (printf "forgerun: cannot enable both keda and autoscaling (HPA) on %s" $svc.name) -}}
+{{- end }}
+{{- if and $svc.cfg.enabled $svc.cfg.autoscaling.enabled (not $svc.cfg.keda.enabled) }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: forgerun-{{ $svc.name }}
+  namespace: {{ $.Values.namespaces.control }}
+  labels:
+    {{- include "forgerun.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $svc.name }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: forgerun-{{ $svc.name }}
+  minReplicas: {{ $svc.cfg.autoscaling.minReplicas }}
+  maxReplicas: {{ $svc.cfg.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ $svc.cfg.autoscaling.targetCPUUtilizationPercentage }}
+{{- end }}
+{{- if and $svc.cfg.enabled $svc.cfg.keda.enabled $svc.topic }}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: forgerun-{{ $svc.name }}
+  namespace: {{ $.Values.namespaces.control }}
+  labels:
+    {{- include "forgerun.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $svc.name }}
+spec:
+  scaleTargetRef:
+    name: forgerun-{{ $svc.name }}
+  minReplicaCount: {{ $svc.cfg.keda.minReplicaCount }}
+  maxReplicaCount: {{ $svc.cfg.keda.maxReplicaCount }}
+  pollingInterval: 15
+  cooldownPeriod: 60
+  triggers:
+    - type: kafka
+      metadata:
+        bootstrapServers: {{ $.Values.config.kafkaBrokers | quote }}
+        consumerGroup: {{ $svc.group | quote }}
+        topic: {{ $svc.topic | quote }}
+        lagThreshold: {{ $svc.cfg.keda.lagThreshold | quote }}
+{{- end }}
+{{- end }}

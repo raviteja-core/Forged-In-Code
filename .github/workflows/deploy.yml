@@ -1,0 +1,416 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      deploy_production:
+        description: "Promote to production after staging smoke tests (still requires environment approval)"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+# Prevent overlapping deployments from racing or interrupting an atomic Helm upgrade.
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+  HELM_CHART_PATH: deploy/helm/forgerun
+  HELM_RELEASE_NAME: forgerun
+  HELM_NAMESPACE: forge-control
+
+jobs:
+  build-sign-push:
+    name: Build, Sign & Push (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # Required for AWS OIDC federation and keyless Sigstore Cosign signing
+    strategy:
+      fail-fast: true
+      matrix:
+        # Only Dockerfiles that currently exist in the repository are listed here.
+        # Add service entries once Dockerfiles land:
+        #   api, scheduler, execution-controller, result-collector, outbox-publisher, web
+        include:
+          - name: runner-python
+            dockerfile: runner/images/python/Dockerfile
+            ecr_repo: forgerun/runner-python
+          - name: runner-cpp
+            dockerfile: runner/images/cpp/Dockerfile
+            ecr_repo: forgerun/runner-cpp
+          - name: runner-java
+            dockerfile: runner/images/java/Dockerfile
+            ecr_repo: forgerun/runner-java
+          - name: runner-rust
+            dockerfile: runner/images/rust/Dockerfile
+            ecr_repo: forgerun/runner-rust
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Configure AWS credentials via OIDC (no static keys)
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: forgerun-deploy-${{ github.run_id }}
+
+      - name: Log in to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1
+        with:
+          mask-password: "true"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f7ce87c1d6bead3e36075b2ce75da1f6cc28aaca # v3.9.0
+
+      - name: Build and push immutable commit-SHA image to ECR
+        id: build
+        uses: docker/build-push-action@4f58ea79222b3b9dc2c8bbdd6debcef730109a75 # v6.9.0
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          push: true
+          # Never publish mutable tags (:latest, :main, :master).
+          tags: ${{ steps.login-ecr.outputs.registry }}/${{ matrix.ecr_repo }}:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,scope=${{ matrix.name }},mode=max
+
+      - name: Validate and record immutable image digest
+        id: digest
+        env:
+          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          ECR_REPO: ${{ matrix.ecr_repo }}
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          IMAGE_NAME: ${{ matrix.name }}
+        run: |
+          if [[ ! "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "Invalid or missing pushed digest: '$IMAGE_DIGEST'" >&2
+            exit 1
+          fi
+          IMMUTABLE_URI="${REGISTRY}/${ECR_REPO}@${IMAGE_DIGEST}"
+          echo "immutable_uri=${IMMUTABLE_URI}" >> "$GITHUB_OUTPUT"
+          mkdir -p digests
+          printf '%s\n' "$IMMUTABLE_URI" > "digests/${IMAGE_NAME}.txt"
+          echo "Recorded immutable URI: ${IMMUTABLE_URI}"
+
+      - name: Generate SPDX SBOM from pushed digest with Syft
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ steps.digest.outputs.immutable_uri }}
+          format: spdx-json
+          output-file: sbom-${{ matrix.name }}.spdx.json
+          upload-artifact: false
+
+      - name: Upload SPDX SBOM artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sbom-${{ matrix.name }}-${{ github.sha }}
+          path: sbom-${{ matrix.name }}.spdx.json
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@d58896d6a1865668819e1d91763c7751a165e159 # v3.9.2
+
+      - name: Sign and verify pushed image by digest (keyless Sigstore OIDC)
+        env:
+          IMMUTABLE_URI: ${{ steps.digest.outputs.immutable_uri }}
+          EXPECTED_IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/deploy.yml@${{ github.ref }}
+        run: |
+          cosign sign --yes "$IMMUTABLE_URI"
+          cosign verify "$IMMUTABLE_URI" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            --certificate-identity "$EXPECTED_IDENTITY"
+
+      - name: Upload immutable image digest artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: image-digest-${{ matrix.name }}-${{ github.sha }}
+          path: digests/${{ matrix.name }}.txt
+          if-no-files-found: error
+          retention-days: 90
+
+  deploy-staging:
+    name: Deploy to Staging
+    needs: build-sign-push
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+      url: ${{ vars.STAGING_API_URL }}
+    permissions:
+      contents: read
+      id-token: write # Required for AWS OIDC federation to update EKS kubeconfig
+    concurrency:
+      group: deploy-staging
+      cancel-in-progress: false
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Download immutable image digest artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: image-digest-*-${{ github.sha }}
+          path: digests
+          merge-multiple: true
+
+      - name: Verify all image references are pinned by @sha256 digest
+        id: images
+        run: |
+          expected_registry=""
+          for name in runner-python runner-cpp runner-java runner-rust; do
+            file="digests/${name}.txt"
+            if [ ! -f "$file" ]; then
+              echo "Missing digest file: $file" >&2
+              exit 1
+            fi
+            uri="$(tr -d '[:space:]' < "$file")"
+            if [[ ! "$uri" =~ @sha256:[0-9a-f]{64}$ ]]; then
+              echo "Rejected non-immutable image reference for ${name}: '${uri}'" >&2
+              exit 1
+            fi
+            registry="${uri%%/*}"
+            if [[ ! "$registry" =~ ^[A-Za-z0-9.-]+(:[0-9]+)?$ ]]; then
+              echo "Rejected invalid registry hostname for ${name}: '${registry}'" >&2
+              exit 1
+            fi
+            if [ -z "$expected_registry" ]; then
+              expected_registry="$registry"
+            elif [ "$registry" != "$expected_registry" ]; then
+              echo "Registry mismatch for ${name}: expected '${expected_registry}', got '${registry}'" >&2
+              exit 1
+            fi
+            digest="sha256:${uri##*@sha256:}"
+            key="$(echo "$name" | tr '-' '_')_digest"
+            echo "${key}=${digest}" >> "$GITHUB_OUTPUT"
+            echo "Verified ${name}: ${uri}"
+          done
+          echo "registry=${expected_registry}" >> "$GITHUB_OUTPUT"
+
+      - name: Configure AWS credentials via OIDC (no static keys)
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: forgerun-staging-${{ github.run_id }}
+
+      - name: Set up Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: "v3.16.3"
+
+      - name: Update kubeconfig for staging EKS cluster
+        env:
+          CLUSTER_NAME: ${{ vars.STAGING_EKS_CLUSTER_NAME }}
+        run: |
+          if [ -z "$CLUSTER_NAME" ]; then
+            echo "STAGING_EKS_CLUSTER_NAME environment variable must be configured." >&2
+            exit 1
+          fi
+          aws eks update-kubeconfig --region "$AWS_REGION" --name "$CLUSTER_NAME"
+
+      - name: Deploy Helm release atomically to staging
+        env:
+          REGISTRY: ${{ steps.images.outputs.registry }}
+        run: |
+          if [ ! -f "${HELM_CHART_PATH}/Chart.yaml" ]; then
+            echo "Helm chart not found at ${HELM_CHART_PATH}/Chart.yaml." >&2
+            exit 1
+          fi
+          if [[ ! "$REGISTRY" =~ ^[A-Za-z0-9.-]+(:[0-9]+)?$ ]]; then
+            echo "Invalid registry hostname: '${REGISTRY}'" >&2
+            exit 1
+          fi
+          # Service image digests (services.<svc>.image.digest) must be provided via
+          # values-staging.yaml or added here once service Dockerfiles land.
+          helm upgrade --install "$HELM_RELEASE_NAME" "$HELM_CHART_PATH" \
+            --namespace "$HELM_NAMESPACE" \
+            --create-namespace \
+            --atomic \
+            --wait \
+            --timeout 10m \
+            -f "${HELM_CHART_PATH}/values-staging.yaml" \
+            --set-string "global.registry=${REGISTRY}" \
+            --set-string "runner.images.python.digest=${{ steps.images.outputs.runner_python_digest }}" \
+            --set-string "runner.images.cpp.digest=${{ steps.images.outputs.runner_cpp_digest }}" \
+            --set-string "runner.images.java.digest=${{ steps.images.outputs.runner_java_digest }}" \
+            --set-string "runner.images.rust.digest=${{ steps.images.outputs.runner_rust_digest }}"
+
+      - name: Smoke test staging endpoints
+        env:
+          API_URL: ${{ vars.STAGING_API_URL }}
+        run: |
+          if [ -z "$API_URL" ]; then
+            echo "STAGING_API_URL environment variable must be configured." >&2
+            exit 1
+          fi
+          base_url="${API_URL%/}"
+          for path in /healthz /readyz /api/v1/problems; do
+            echo "==> Checking ${base_url}${path}"
+            for i in $(seq 1 12); do
+              if curl -fsS --max-time 10 "${base_url}${path}" > /dev/null; then
+                echo "OK: ${path}"
+                break
+              fi
+              if [ "$i" -eq 12 ]; then
+                echo "FAILED smoke test: ${base_url}${path}" >&2
+                exit 1
+              fi
+              sleep 5
+            done
+          done
+
+  deploy-production:
+    name: Deploy to Production
+    needs: deploy-staging
+    if: github.event_name == 'push' || inputs.deploy_production != false
+    runs-on: ubuntu-latest
+    # Protected GitHub environment with required manual reviewers configured in repository settings.
+    environment:
+      name: production
+      url: ${{ vars.PROD_API_URL }}
+    permissions:
+      contents: read
+      id-token: write # Required for AWS OIDC federation to update EKS kubeconfig
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Download immutable image digest artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: image-digest-*-${{ github.sha }}
+          path: digests
+          merge-multiple: true
+
+      - name: Verify all image references are pinned by @sha256 digest
+        id: images
+        run: |
+          expected_registry=""
+          for name in runner-python runner-cpp runner-java runner-rust; do
+            file="digests/${name}.txt"
+            if [ ! -f "$file" ]; then
+              echo "Missing digest file: $file" >&2
+              exit 1
+            fi
+            uri="$(tr -d '[:space:]' < "$file")"
+            if [[ ! "$uri" =~ @sha256:[0-9a-f]{64}$ ]]; then
+              echo "Rejected non-immutable image reference for ${name}: '${uri}'" >&2
+              exit 1
+            fi
+            registry="${uri%%/*}"
+            if [[ ! "$registry" =~ ^[A-Za-z0-9.-]+(:[0-9]+)?$ ]]; then
+              echo "Rejected invalid registry hostname for ${name}: '${registry}'" >&2
+              exit 1
+            fi
+            if [ -z "$expected_registry" ]; then
+              expected_registry="$registry"
+            elif [ "$registry" != "$expected_registry" ]; then
+              echo "Registry mismatch for ${name}: expected '${expected_registry}', got '${registry}'" >&2
+              exit 1
+            fi
+            digest="sha256:${uri##*@sha256:}"
+            key="$(echo "$name" | tr '-' '_')_digest"
+            echo "${key}=${digest}" >> "$GITHUB_OUTPUT"
+            echo "Verified ${name}: ${uri}"
+          done
+          echo "registry=${expected_registry}" >> "$GITHUB_OUTPUT"
+
+      - name: Configure AWS credentials via OIDC (no static keys)
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: forgerun-prod-${{ github.run_id }}
+
+      - name: Set up Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: "v3.16.3"
+
+      - name: Update kubeconfig for production EKS cluster
+        env:
+          CLUSTER_NAME: ${{ vars.PROD_EKS_CLUSTER_NAME }}
+        run: |
+          if [ -z "$CLUSTER_NAME" ]; then
+            echo "PROD_EKS_CLUSTER_NAME environment variable must be configured." >&2
+            exit 1
+          fi
+          aws eks update-kubeconfig --region "$AWS_REGION" --name "$CLUSTER_NAME"
+
+      - name: Deploy Helm release atomically to production (auto-rollback on failure)
+        env:
+          REGISTRY: ${{ steps.images.outputs.registry }}
+        run: |
+          if [ ! -f "${HELM_CHART_PATH}/Chart.yaml" ]; then
+            echo "Helm chart not found at ${HELM_CHART_PATH}/Chart.yaml." >&2
+            exit 1
+          fi
+          if [[ ! "$REGISTRY" =~ ^[A-Za-z0-9.-]+(:[0-9]+)?$ ]]; then
+            echo "Invalid registry hostname: '${REGISTRY}'" >&2
+            exit 1
+          fi
+          # Service image digests (services.<svc>.image.digest) must be provided via
+          # values-prod.yaml or added here once service Dockerfiles land.
+          helm upgrade --install "$HELM_RELEASE_NAME" "$HELM_CHART_PATH" \
+            --namespace "$HELM_NAMESPACE" \
+            --create-namespace \
+            --atomic \
+            --wait \
+            --timeout 10m \
+            -f "${HELM_CHART_PATH}/values-prod.yaml" \
+            --set-string "global.registry=${REGISTRY}" \
+            --set-string "runner.images.python.digest=${{ steps.images.outputs.runner_python_digest }}" \
+            --set-string "runner.images.cpp.digest=${{ steps.images.outputs.runner_cpp_digest }}" \
+            --set-string "runner.images.java.digest=${{ steps.images.outputs.runner_java_digest }}" \
+            --set-string "runner.images.rust.digest=${{ steps.images.outputs.runner_rust_digest }}"
+
+      - name: Smoke test production endpoints
+        env:
+          API_URL: ${{ vars.PROD_API_URL }}
+        run: |
+          if [ -z "$API_URL" ]; then
+            echo "PROD_API_URL environment variable must be configured." >&2
+            exit 1
+          fi
+          base_url="${API_URL%/}"
+          for path in /healthz /readyz /api/v1/problems; do
+            echo "==> Checking ${base_url}${path}"
+            for i in $(seq 1 12); do
+              if curl -fsS --max-time 10 "${base_url}${path}" > /dev/null; then
+                echo "OK: ${path}"
+                break
+              fi
+              if [ "$i" -eq 12 ]; then
+                echo "FAILED smoke test: ${base_url}${path}" >&2
+                echo "Run 'helm rollback ${HELM_RELEASE_NAME} -n ${HELM_NAMESPACE}' to revert to the previous healthy revision." >&2
+                exit 1
+              fi
+              sleep 5
+            done
+          done
+
+      - name: Record deployment and rollback note in job summary
+        if: always()
+        run: |
+          {
+            echo "### Production Deployment (${{ job.status }})"
+            echo "- Commit: \`${{ github.sha }}\`"
+            echo "- Release: \`${HELM_RELEASE_NAME}\` in namespace \`${HELM_NAMESPACE}\`"
+            echo "- Auto-rollback: \`helm upgrade --atomic --wait\` reverts automatically on chart/readiness failure."
+            echo "- Manual rollback if post-deploy smoke checks fail: \`helm rollback ${HELM_RELEASE_NAME} -n ${HELM_NAMESPACE}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,126 @@
+{{- if .Values.services.scheduler.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: forgerun-scheduler
+  namespace: {{ .Values.namespaces.control }}
+  labels:
+    {{- include "forgerun.labels" . | nindent 4 }}
+    app.kubernetes.io/component: scheduler
+spec:
+  replicas: {{ .Values.services.scheduler.replicaCount }}
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      {{- include "forgerun.selectorLabels" (dict "Release" .Release "component" "scheduler") | nindent 6 }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        {{- include "forgerun.labels" . | nindent 8 }}
+        app.kubernetes.io/component: scheduler
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: "/metrics"
+        prometheus.io/port: {{ .Values.services.scheduler.metricsPort | quote }}
+    spec:
+      serviceAccountName: forgerun-scheduler
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ .Values.services.scheduler.terminationGracePeriodSeconds }}
+      nodeSelector:
+        {{- toYaml .Values.controlNodeSelector | nindent 8 }}
+      {{- with .Values.controlTolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- include "forgerun.podSecurityContext" . | nindent 8 }}
+      {{- include "forgerun.topologySpread" (dict "root" . "component" "scheduler") | nindent 6 }}
+      containers:
+        - name: scheduler
+          image: {{ include "forgerun.requireDigestImage" (dict "registry" .Values.global.registry "image" .Values.services.scheduler.image "name" "services.scheduler.image") | quote }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          ports:
+            - name: metrics
+              containerPort: {{ .Values.services.scheduler.metricsPort }}
+              protocol: TCP
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: "forgerun-scheduler"
+            - name: SCHEDULER_METRICS_ADDR
+              value: {{ printf "0.0.0.0:%v" .Values.services.scheduler.metricsPort | quote }}
+            - name: SCHEDULER_PARTITION
+              value: {{ .Values.services.scheduler.env.partition | quote }}
+            - name: SCHEDULER_AGING_MAX_BONUS
+              value: {{ .Values.services.scheduler.env.agingMaxBonus | quote }}
+            - name: SCHEDULER_AGING_INTERVAL_SECS
+              value: {{ .Values.services.scheduler.env.agingIntervalSecs | quote }}
+            - name: SCHEDULER_AGING_STEP
+              value: {{ .Values.services.scheduler.env.agingStep | quote }}
+            - name: SCHEDULER_PER_USER_MAX_CONCURRENCY
+              value: {{ .Values.services.scheduler.env.perUserMaxConcurrency | quote }}
+            - name: SCHEDULER_GLOBAL_MAX_CONCURRENCY
+              value: {{ .Values.services.scheduler.env.globalMaxConcurrency | quote }}
+            - name: SCHEDULER_PER_USER_PENDING_LIMIT
+              value: {{ .Values.services.scheduler.env.perUserPendingLimit | quote }}
+            - name: SCHEDULER_GROUP_ID
+              value: {{ .Values.services.scheduler.env.groupId | quote }}
+          envFrom:
+            - configMapRef:
+                name: forgerun-common-config
+            - secretRef:
+                name: {{ .Values.secrets.existingSecret }}
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          securityContext:
+            {{- include "forgerun.containerSecurityContext" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.services.scheduler.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: "32Mi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: forgerun-scheduler
+  namespace: {{ .Values.namespaces.control }}
+  labels:
+    {{- include "forgerun.labels" . | nindent 4 }}
+    app.kubernetes.io/component: scheduler
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "forgerun.selectorLabels" (dict "Release" .Release "component" "scheduler") | nindent 4 }}
+  ports:
+    - name: metrics
+      port: {{ .Values.services.scheduler.metricsPort }}
+      targetPort: metrics
+      protocol: TCP
+{{- end }}

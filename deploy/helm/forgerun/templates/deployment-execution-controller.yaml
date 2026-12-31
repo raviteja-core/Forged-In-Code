@@ -1,0 +1,113 @@
+{{- if .Values.services.executionController.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: forgerun-execution-controller
+  namespace: {{ .Values.namespaces.control }}
+  labels:
+    {{- include "forgerun.labels" . | nindent 4 }}
+    app.kubernetes.io/component: execution-controller
+spec:
+  replicas: {{ .Values.services.executionController.replicaCount }}
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      {{- include "forgerun.selectorLabels" (dict "Release" .Release "component" "execution-controller") | nindent 6 }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        {{- include "forgerun.labels" . | nindent 8 }}
+        app.kubernetes.io/component: execution-controller
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: "/metrics"
+        prometheus.io/port: {{ .Values.services.executionController.metricsPort | quote }}
+    spec:
+      serviceAccountName: forgerun-execution-controller
+      # Explicitly mounted ONLY on execution-controller to manage Jobs/Pods/ConfigMaps in forge-runner.
+      automountServiceAccountToken: true
+      terminationGracePeriodSeconds: {{ .Values.services.executionController.terminationGracePeriodSeconds }}
+      nodeSelector:
+        {{- toYaml .Values.controlNodeSelector | nindent 8 }}
+      {{- with .Values.controlTolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- include "forgerun.podSecurityContext" . | nindent 8 }}
+      {{- include "forgerun.topologySpread" (dict "root" . "component" "execution-controller") | nindent 6 }}
+      containers:
+        - name: execution-controller
+          image: {{ include "forgerun.requireDigestImage" (dict "registry" .Values.global.registry "image" .Values.services.executionController.image "name" "services.executionController.image") | quote }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          ports:
+            - name: metrics
+              containerPort: {{ .Values.services.executionController.metricsPort }}
+              protocol: TCP
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: "forgerun-execution-controller"
+            - name: CONTROLLER_METRICS_ADDR
+              value: {{ printf "0.0.0.0:%v" .Values.services.executionController.metricsPort | quote }}
+          envFrom:
+            - configMapRef:
+                name: forgerun-common-config
+            - configMapRef:
+                name: forgerun-runner-images
+            - secretRef:
+                name: {{ .Values.secrets.existingSecret }}
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          securityContext:
+            {{- include "forgerun.containerSecurityContext" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.services.executionController.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: "64Mi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: forgerun-execution-controller
+  namespace: {{ .Values.namespaces.control }}
+  labels:
+    {{- include "forgerun.labels" . | nindent 4 }}
+    app.kubernetes.io/component: execution-controller
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "forgerun.selectorLabels" (dict "Release" .Release "component" "execution-controller") | nindent 4 }}
+  ports:
+    - name: metrics
+      port: {{ .Values.services.executionController.metricsPort }}
+      targetPort: metrics
+      protocol: TCP
+{{- end }}

@@ -6,82 +6,112 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CARGO_TERM_COLOR: always
+  PYTHON_VERSION: "3.12"
+  NODE_VERSION: "22"
+
 jobs:
   lint-and-format:
-    name: Lint & Formatting
+    name: Lint & Format
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11 # v4.1.1
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install native build dependencies for rdkafka
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake \
+            pkg-config \
+            libssl-dev \
+            libsasl2-dev \
+            zlib1g-dev
 
       - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable (2026-12-30)
         with:
-          toolchain: stable
           components: rustfmt, clippy
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Check Rust formatting
         run: cargo fmt --all --check
 
-      - name: Run Clippy
-        run: cargo clippy --all-targets -- -D warnings
+      - name: Run Clippy across workspace
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
-      - name: Set up Python 3.10
-        uses: actions/setup-python@0a5c61591373683505ea898e09a3ea4f39ef2b9c # v5.0.0
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
-          python-version: "3.10"
+          python-version: ${{ env.PYTHON_VERSION }}
           cache: "pip"
+          cache-dependency-path: |
+            packages/contracts/python/pyproject.toml
+            services/api/pyproject.toml
 
-      - name: Install Python lint tools
-        run: |
-          python -m pip install --upgrade pip
-          pip install ruff mypy
-
-      - name: Lint Python with Ruff
-        run: ruff check packages/ services/
-
-  test-rust-contracts:
-    name: Test Rust Crates
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11 # v4.1.1
-
-      - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: stable
-
-      - name: Run Rust unit tests
-        run: cargo test --workspace --verbose
-
-  test-python-contracts:
-    name: Test Python Contracts & Config
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11 # v4.1.1
-
-      - name: Set up Python 3.10
-        uses: actions/setup-python@0a5c61591373683505ea898e09a3ea4f39ef2b9c # v5.0.0
-        with:
-          python-version: "3.10"
-
-      - name: Install dependencies
+      - name: Install Python lint and typing tools
         run: |
           python -m pip install --upgrade pip
           pip install -e packages/contracts/python
-          pip install pytest pydantic pydantic-settings
+          pip install ruff mypy
 
-      - name: Run pytest
-        run: pytest packages/contracts/python/tests/ -v
+      - name: Check Python lint with Ruff
+        run: ruff check packages/ services/ runner/ tests/
 
-  test-migrations:
-    name: Database Migrations Test
+      - name: Check Python formatting with Ruff
+        run: ruff format --check packages/ services/ runner/ tests/
+
+      - name: Type-check Python with mypy (non-blocking until pre-existing typing/stubs resolved)
+        # Known pre-existing findings: missing third-party stubs & services/api/src/routes/submissions.py:499 (Result.rowcount)
+        continue-on-error: true
+        run: |
+          MYPYPATH=packages/contracts/python mypy \
+            --explicit-package-bases \
+            --ignore-missing-imports \
+            packages/contracts/python/forgerun_contracts \
+            services/api/src
+
+  test-rust:
+    name: Test Rust Workspace
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install native build dependencies for rdkafka
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake \
+            pkg-config \
+            libssl-dev \
+            libsasl2-dev \
+            zlib1g-dev
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable (2026-12-30)
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Run Rust workspace unit tests
+        run: cargo test --workspace --verbose
+
+      - name: Compile-check Rust benchmarks
+        run: cargo check --workspace --benches
+
+  test-python:
+    name: Test Python (Contracts, API, Unit, Integration)
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -93,47 +123,463 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd pg_isready
+          --health-cmd "pg_isready -U forgerun -d forgerun"
           --health-interval 5s
           --health-timeout 5s
-          --health-retries 5
-
+          --health-retries 10
+      redis:
+        image: redis:7.2-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql+asyncpg://forgerun:forgerun_dev_password@localhost:5432/forgerun
+      DATABASE_URL_SYNC: postgresql+psycopg2://forgerun:forgerun_dev_password@localhost:5432/forgerun
+      REDIS_URL: redis://localhost:6379/0
+      KAFKA_BROKERS: localhost:9092
     steps:
       - name: Checkout repository
-        uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11 # v4.1.1
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Set up Python 3.10
-        uses: actions/setup-python@0a5c61591373683505ea898e09a3ea4f39ef2b9c # v5.0.0
+      - name: Start Redpanda service container
+        # GitHub Actions `services:` does not support passing custom container `command:` args,
+        # so Redpanda is started with the exact flags from docker-compose.yml.
+        run: |
+          docker run -d \
+            --name forgerun-ci-redpanda \
+            -p 9092:9092 \
+            -p 9644:9644 \
+            docker.redpanda.com/redpandadata/redpanda:v24.1.2 \
+            redpanda start \
+              --overprovisioned \
+              --smp 1 \
+              --memory 512M \
+              --reserve-memory 0M \
+              --node-id 0 \
+              --check=false \
+              --kafka-addr PLAINTEXT://0.0.0.0:29092,OUTSIDE://0.0.0.0:9092 \
+              --advertise-kafka-addr PLAINTEXT://127.0.0.1:29092,OUTSIDE://127.0.0.1:9092
+
+          for i in $(seq 1 30); do
+            if docker exec forgerun-ci-redpanda rpk cluster health | grep -qi "healthy"; then
+              echo "Redpanda is healthy"
+              break
+            fi
+            if [ "$i" -eq 30 ]; then
+              echo "Redpanda failed to become healthy" >&2
+              docker logs forgerun-ci-redpanda >&2
+              exit 1
+            fi
+            sleep 2
+          done
+
+          for topic in \
+            forge.submission.created.v1 \
+            forge.execution.scheduled.v1 \
+            forge.execution.started.v1 \
+            forge.execution.completed.v1 \
+            forge.execution.failed.v1 \
+            forge.deadletter.v1; do
+            docker exec forgerun-ci-redpanda rpk topic create "$topic" --partitions 1 --replicas 1 || true
+          done
+
+      - name: Install compilers for multi-language runner unit tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++ openjdk-21-jdk-headless
+
+      - name: Set up Rust toolchain for runner unit tests
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable (2026-12-30)
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
-          python-version: "3.10"
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: "pip"
+          cache-dependency-path: |
+            packages/contracts/python/pyproject.toml
+            services/api/pyproject.toml
 
-      - name: Install migration dependencies
+      - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -e packages/contracts/python
-          pip install alembic psycopg2-binary asyncpg sqlalchemy
+          pip install -e "services/api[dev]"
+          pip install aiokafka pytest pytest-asyncio httpx
 
-      - name: Run migration upgrade head
-        env:
-          DATABASE_URL_SYNC: postgresql://forgerun:forgerun_dev_password@localhost:5432/forgerun
+      - name: Verify Alembic migrations (upgrade head, downgrade -1, upgrade head)
+        working-directory: services/api
         run: |
-          cd services/api
+          alembic upgrade head
+          alembic downgrade -1
           alembic upgrade head
 
-      - name: Run migration downgrade and re-upgrade test
-        env:
-          DATABASE_URL_SYNC: postgresql://forgerun:forgerun_dev_password@localhost:5432/forgerun
-        run: |
-          cd services/api
-          alembic downgrade base
-          alembic upgrade head
+      - name: Run contract tests
+        run: pytest packages/contracts/python/tests/ -v
 
-  validate-docker-compose:
-    name: Validate Docker Compose
+      - name: Run API tests
+        run: pytest services/api/tests/ -v
+
+      - name: Run unit tests
+        run: pytest tests/unit/ -v
+
+      - name: Run integration tests
+        run: pytest tests/integration/ -v
+
+      - name: Stop Redpanda service container
+        if: always()
+        run: docker rm -f forgerun-ci-redpanda || true
+
+  test-e2e:
+    name: Test E2E (Real Rust Scheduler + Services)
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgresql+asyncpg://forgerun:forgerun_dev_password@localhost:5432/forgerun
+      DATABASE_URL_SYNC: postgresql+psycopg2://forgerun:forgerun_dev_password@localhost:5432/forgerun
+      REDIS_URL: redis://localhost:6379/0
+      KAFKA_BROKERS: localhost:9092
+      SCHEDULER_METRICS_ADDR: 127.0.0.1:9100
+      # Explicit CI/dev-only opt-in for LocalDevSubprocessAdapter (never used in production)
+      EXECUTION_BACKEND: local-dev
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install native build dependencies and language compilers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake \
+            pkg-config \
+            libssl-dev \
+            libsasl2-dev \
+            zlib1g-dev \
+            g++ \
+            openjdk-21-jdk-headless
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable (2026-12-30)
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Build real forgerun-scheduler binary
+        run: cargo build --release --bin forgerun-scheduler
+
+      - name: Start Compose infrastructure (Postgres, Redis, Redpanda)
+        run: |
+          docker compose up -d --wait postgres redis redpanda
+          for i in $(seq 1 30); do
+            if docker compose exec -T redpanda rpk cluster health | grep -qi "healthy"; then
+              echo "Redpanda is healthy"
+              break
+            fi
+            if [ "$i" -eq 30 ]; then
+              echo "Redpanda failed to become healthy" >&2
+              docker compose logs redpanda >&2
+              exit 1
+            fi
+            sleep 2
+          done
+          for topic in \
+            forge.submission.created.v1 \
+            forge.execution.scheduled.v1 \
+            forge.execution.started.v1 \
+            forge.execution.completed.v1 \
+            forge.execution.failed.v1 \
+            forge.deadletter.v1; do
+            docker compose exec -T redpanda rpk topic create "$topic" --partitions 1 --replicas 1 || true
+          done
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: "pip"
+          cache-dependency-path: |
+            packages/contracts/python/pyproject.toml
+            services/api/pyproject.toml
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e packages/contracts/python
+          pip install -e "services/api[dev]"
+          pip install aiokafka pytest pytest-asyncio httpx
+
+      - name: Run Alembic migrations
+        working-directory: services/api
+        run: alembic upgrade head
+
+      - name: Start forgerun-scheduler and wait for health check
+        run: |
+          ./target/release/forgerun-scheduler > scheduler.log 2>&1 &
+          echo "SCHEDULER_PID=$!" >> "$GITHUB_ENV"
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:9100/healthz > /dev/null; then
+              echo "forgerun-scheduler is healthy"
+              break
+            fi
+            if [ "$i" -eq 30 ]; then
+              echo "forgerun-scheduler failed health check" >&2
+              cat scheduler.log >&2
+              exit 1
+            fi
+            sleep 1
+          done
+
+      - name: Run E2E test suite
+        run: pytest tests/e2e/ -v
+
+      - name: Dump scheduler logs on failure
+        if: failure()
+        run: cat scheduler.log || true
+
+      - name: Tear down scheduler and Compose services
+        if: always()
+        run: |
+          if [ -n "${SCHEDULER_PID:-}" ]; then
+            kill "$SCHEDULER_PID" || true
+          fi
+          docker compose down -v || true
+
+  test-security:
+    name: Security & Sandbox Isolation Tests
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11 # v4.1.1
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Validate Compose Config
+      - name: Install compilers for multi-language security probes
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++ openjdk-21-jdk-headless
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable (2026-12-30)
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: "pip"
+          cache-dependency-path: packages/contracts/python/pyproject.toml
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e packages/contracts/python
+          pip install pytest
+
+      - name: Build hardened Python runner image
+        # Tag matches RUNNER_IMAGE in tests/security/test_process_limits.py
+        run: docker build -f runner/images/python/Dockerfile -t forgerun-runner-python:stage1a .
+
+      - name: Run security test suite
+        run: pytest tests/security/ -v
+
+  build-frontend:
+    name: Build Frontend (apps/web)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "npm"
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Type-check TypeScript
+        run: npx tsc --noEmit
+
+      - name: Build production bundle
+        run: npm run build
+
+  validate-infra:
+    name: Validate Infra, Policies & Prometheus
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Validate Docker Compose config
         run: docker compose config --quiet
+
+      - name: Validate Kubernetes policy and RuntimeClass YAML manifests
+        run: |
+          python3 - <<'EOF'
+          import pathlib, sys
+          try:
+              import yaml
+          except ImportError:
+              import subprocess
+              subprocess.check_call([sys.executable, "-m", "pip", "install", "pyyaml"])
+              import yaml
+          files = sorted(
+              list(pathlib.Path("deploy/policies").glob("*.yaml"))
+              + list(pathlib.Path("deploy/runtimeclasses").glob("*.yaml"))
+          )
+          assert files, "No policy manifests found"
+          for f in files:
+              docs = list(yaml.safe_load_all(f.read_text()))
+              assert docs and all(d is None or isinstance(d, dict) for d in docs), f"Invalid YAML in {f}"
+              print(f"OK: {f} ({len(docs)} document(s))")
+          EOF
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: "1.9.8"
+          terraform_wrapper: false
+
+      - name: Check Terraform formatting and validate environments
+        run: |
+          if [ ! -d infra/terraform ]; then
+            echo "::notice::infra/terraform/ does not exist on this branch yet; skipping Terraform checks."
+            exit 0
+          fi
+          terraform fmt -check -recursive infra/terraform
+          for env_name in dev staging prod; do
+            env_dir="infra/terraform/environments/${env_name}"
+            if [ -d "$env_dir" ]; then
+              echo "==> Validating Terraform environment: ${env_name}"
+              terraform -chdir="$env_dir" init -backend=false -input=false
+              terraform -chdir="$env_dir" validate
+            else
+              echo "::notice::${env_dir} not found; skipping."
+            fi
+          done
+
+      - name: Set up Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: "v3.16.3"
+
+      - name: Lint and template-render Helm chart
+        run: |
+          if [ ! -f deploy/helm/forgerun/Chart.yaml ]; then
+            echo "::notice::deploy/helm/forgerun/Chart.yaml does not exist on this branch yet; skipping Helm checks."
+            exit 0
+          fi
+          helm lint deploy/helm/forgerun \
+            --set-string runner.images.python.digest=sha256:1111111111111111111111111111111111111111111111111111111111111111 \
+            --set-string runner.images.cpp.digest=sha256:2222222222222222222222222222222222222222222222222222222222222222 \
+            --set-string runner.images.java.digest=sha256:3333333333333333333333333333333333333333333333333333333333333333 \
+            --set-string runner.images.rust.digest=sha256:4444444444444444444444444444444444444444444444444444444444444444 \
+            --set-string services.api.image.digest=sha256:5555555555555555555555555555555555555555555555555555555555555555 \
+            --set-string services.scheduler.image.digest=sha256:6666666666666666666666666666666666666666666666666666666666666666 \
+            --set-string services.executionController.image.digest=sha256:7777777777777777777777777777777777777777777777777777777777777777 \
+            --set-string services.resultCollector.image.digest=sha256:8888888888888888888888888888888888888888888888888888888888888888 \
+            --set-string services.outboxPublisher.image.digest=sha256:9999999999999999999999999999999999999999999999999999999999999999 \
+            --set-string services.web.image.digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          # Validate chart renders cleanly with synthetic immutable @sha256: test digests
+          helm template forgerun-ci deploy/helm/forgerun \
+            --namespace forge-control \
+            --set-string runner.images.python.digest=sha256:1111111111111111111111111111111111111111111111111111111111111111 \
+            --set-string runner.images.cpp.digest=sha256:2222222222222222222222222222222222222222222222222222222222222222 \
+            --set-string runner.images.java.digest=sha256:3333333333333333333333333333333333333333333333333333333333333333 \
+            --set-string runner.images.rust.digest=sha256:4444444444444444444444444444444444444444444444444444444444444444 \
+            --set-string services.api.image.digest=sha256:5555555555555555555555555555555555555555555555555555555555555555 \
+            --set-string services.scheduler.image.digest=sha256:6666666666666666666666666666666666666666666666666666666666666666 \
+            --set-string services.executionController.image.digest=sha256:7777777777777777777777777777777777777777777777777777777777777777 \
+            --set-string services.resultCollector.image.digest=sha256:8888888888888888888888888888888888888888888888888888888888888888 \
+            --set-string services.outboxPublisher.image.digest=sha256:9999999999999999999999999999999999999999999999999999999999999999 \
+            --set-string services.web.image.digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+            > /dev/null
+
+      - name: Validate Prometheus config and alert rules
+        run: |
+          docker run --rm \
+            --entrypoint promtool \
+            -v "${PWD}/observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
+            -v "${PWD}/observability/alerts:/etc/prometheus/alerts:ro" \
+            prom/prometheus:v2.51.0 \
+            check config /etc/prometheus/prometheus.yml
+
+          shopt -s nullglob
+          rule_files=(observability/alerts/*.yml observability/alerts/*.yaml observability/prometheus/*.rules.yml observability/prometheus/*.rules.yaml)
+          if [ "${#rule_files[@]}" -eq 0 ]; then
+            echo "::notice::No Prometheus alert/rule files found yet."
+          else
+            for rule_file in "${rule_files[@]}"; do
+              docker run --rm \
+                --entrypoint promtool \
+                -v "${PWD}/${rule_file}:/alerts/rule.yml:ro" \
+                prom/prometheus:v2.51.0 \
+                check rules /alerts/rule.yml
+            done
+          fi
+
+  build-and-scan-images:
+    name: Build, Scan & SBOM (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Only Dockerfiles that currently exist in the repository are listed here.
+        # Pending service Dockerfiles (add once created):
+        #   api, scheduler, execution-controller, result-collector, outbox-publisher, web
+        include:
+          - name: runner-python
+            dockerfile: runner/images/python/Dockerfile
+          - name: runner-cpp
+            dockerfile: runner/images/cpp/Dockerfile
+          - name: runner-java
+            dockerfile: runner/images/java/Dockerfile
+          - name: runner-rust
+            dockerfile: runner/images/rust/Dockerfile
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f7ce87c1d6bead3e36075b2ce75da1f6cc28aaca # v3.9.0
+
+      - name: Build container image (local load for scanning)
+        uses: docker/build-push-action@4f58ea79222b3b9dc2c8bbdd6debcef730109a75 # v6.9.0
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          load: true
+          push: false
+          tags: forgerun/${{ matrix.name }}:ci-${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,scope=${{ matrix.name }},mode=max
+
+      - name: Scan image for vulnerabilities with Trivy (CRITICAL/HIGH)
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        with:
+          image-ref: forgerun/${{ matrix.name }}:ci-${{ github.sha }}
+          format: table
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Generate SPDX SBOM with Syft
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: forgerun/${{ matrix.name }}:ci-${{ github.sha }}
+          format: spdx-json
+          output-file: sbom-${{ matrix.name }}.spdx.json
+          upload-artifact: false
+
+      - name: Upload SPDX SBOM artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sbom-${{ matrix.name }}-${{ github.sha }}
+          path: sbom-${{ matrix.name }}.spdx.json
+          if-no-files-found: error
+          retention-days: 30

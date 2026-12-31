@@ -1,0 +1,46 @@
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: runner-resource-quota
+  namespace: {{ .Values.namespaces.runner }}
+  labels:
+    app.kubernetes.io/name: forgerun
+    app.kubernetes.io/component: sandbox-workloads
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+spec:
+  hard:
+    pods: {{ .Values.runner.quota.pods | quote }}
+    requests.cpu: {{ .Values.runner.quota.requestsCpu | quote }}
+    requests.memory: {{ .Values.runner.quota.requestsMemory | quote }}
+    limits.cpu: {{ .Values.runner.quota.limitsCpu | quote }}
+    limits.memory: {{ .Values.runner.quota.limitsMemory | quote }}
+    requests.ephemeral-storage: {{ .Values.runner.quota.requestsEphemeralStorage | quote }}
+    limits.ephemeral-storage: {{ .Values.runner.quota.limitsEphemeralStorage | quote }}
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: runner-limit-range
+  namespace: {{ .Values.namespaces.runner }}
+  labels:
+    app.kubernetes.io/name: forgerun
+    app.kubernetes.io/component: sandbox-workloads
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+spec:
+  limits:
+    - default:
+        cpu: {{ .Values.runner.limitRange.defaultCpu | quote }}
+        memory: {{ .Values.runner.limitRange.defaultMemory | quote }}
+        ephemeral-storage: {{ .Values.runner.limitRange.defaultEphemeralStorage | quote }}
+      defaultRequest:
+        cpu: {{ .Values.runner.limitRange.defaultRequestCpu | quote }}
+        memory: {{ .Values.runner.limitRange.defaultRequestMemory | quote }}
+        ephemeral-storage: {{ .Values.runner.limitRange.defaultRequestEphemeralStorage | quote }}
+      max:
+        cpu: {{ .Values.runner.limitRange.maxCpu | quote }}
+        memory: {{ .Values.runner.limitRange.maxMemory | quote }}
+        ephemeral-storage: {{ .Values.runner.limitRange.maxEphemeralStorage | quote }}
+      min:
+        cpu: {{ .Values.runner.limitRange.minCpu | quote }}
+        memory: {{ .Values.runner.limitRange.minMemory | quote }}
+      type: Container

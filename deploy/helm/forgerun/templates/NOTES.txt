@@ -1,0 +1,20 @@
+ForgeRun has been deployed (release: {{ .Release.Name }}, environment: {{ .Values.global.environment }}).
+
+Namespaces:
+  - Control Plane: {{ .Values.namespaces.control }} (PSS restricted v1.31)
+  - Sandbox Jobs:  {{ .Values.namespaces.runner }} (PSS restricted v1.31, deny-all NetworkPolicy)
+  - Observability: {{ .Values.namespaces.observability }}
+  - Data Plane:    {{ .Values.namespaces.data }}
+
+Sandbox Runtime:
+  - RuntimeClass: {{ .Values.runner.runtimeClassName }} (handler: {{ .Values.runner.handler }})
+  - Ensure runner nodes carry labels:
+      dedicated=runner
+      sandbox.forgerun.io/gvisor-enabled=true
+    and taint dedicated=runner:NoSchedule, with runsc pre-installed in containerd.
+
+Security Checks:
+  - All images were validated to use immutable @sha256:<64-hex> digests.
+  - Runtime secrets are loaded from {{ .Values.secrets.existingSecret }}{{ if .Values.secrets.externalSecrets.enabled }} (via ExternalSecret){{ end }}.
+  - No ServiceAccount or AWS IAM permissions exist inside {{ .Values.namespaces.runner }}.
+  - Verify ALB certificate ARN annotation is configured before exposing {{ .Values.ingress.host }}.
