@@ -6,6 +6,7 @@ Never enable both autoscaling and keda on the same Deployment simultaneously.
   (dict "name" "api" "cfg" .Values.services.api "topic" "" "group" "")
   (dict "name" "scheduler" "cfg" .Values.services.scheduler "topic" .Values.config.kafkaTopics.submissionCreated "group" .Values.services.scheduler.env.groupId)
   (dict "name" "execution-controller" "cfg" .Values.services.executionController "topic" .Values.config.kafkaTopics.executionScheduled "group" "forgerun-execution-controller")
+  (dict "name" "reconciler" "cfg" .Values.services.reconciler "topic" "" "group" "")
   (dict "name" "result-collector" "cfg" .Values.services.resultCollector "topic" "" "group" "")
   (dict "name" "outbox-publisher" "cfg" .Values.services.outboxPublisher "topic" "" "group" "")
   (dict "name" "web" "cfg" .Values.services.web "topic" "" "group" "")

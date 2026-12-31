@@ -1,3 +1,4 @@
+import functools
 import os
 import shutil
 import subprocess
@@ -91,6 +92,38 @@ class LanguagePolicy(BaseModel):
     env_vars: dict[str, str] = Field(default_factory=dict)
 
 
+@functools.lru_cache(maxsize=1)
+def _resolve_rustc_bin() -> str:
+    """Bypasses the `rustup` proxy shim when present so compilation works under stripped env.
+
+    `SAFE_SUBPROCESS_ENV` omits `RUSTUP_HOME`/`CARGO_HOME` and sets `HOME=/tmp`. On hosts
+    where `rustc` is a symlink to `rustup` (local dev, GitHub Actions), invoking the shim
+    fails to pick a toolchain. Resolving `<sysroot>/bin/rustc` executes the real compiler
+    directly without leaking toolchain env vars into the subprocess.
+    """
+    rustc_path = shutil.which("rustc")
+    if not rustc_path:
+        return "rustc"
+    if os.path.basename(os.path.realpath(rustc_path)) != "rustup":
+        return "rustc"
+    try:
+        probe = subprocess.run(
+            [rustc_path, "--print", "sysroot"],
+            capture_output=True,
+            text=True,
+            timeout=2.0,
+            check=False,
+        )
+        if probe.returncode == 0:
+            sysroot = probe.stdout.strip()
+            candidate = os.path.join(sysroot, "bin", "rustc")
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                return candidate
+    except Exception:
+        pass
+    return "rustc"
+
+
 def get_default_policy(language: Language | str) -> LanguagePolicy:
     """Returns the runtime policy manifest for the requested programming language."""
     lang_str = language.value if isinstance(language, Language) else str(language).lower()
@@ -139,7 +172,7 @@ def get_default_policy(language: Language | str) -> LanguagePolicy:
             language=Language.RUST,
             source_filename="solution.rs",
             is_compiled=True,
-            compile_cmd=["rustc", "-O", "solution.rs", "-o", "solution"],
+            compile_cmd=[_resolve_rustc_bin(), "-O", "solution.rs", "-o", "solution"],
             compile_timeout_sec=20.0,
             compile_memory_limit_mb=1536,
             compile_apply_rlimit_as=True,

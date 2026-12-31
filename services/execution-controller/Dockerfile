@@ -38,6 +38,7 @@ COPY --chown=10001:10001 services/outbox-publisher/telemetry.py /app/services/ou
 COPY --chown=10001:10001 services/result-collector/collector.py /app/services/result-collector/collector.py
 COPY --chown=10001:10001 services/execution-controller/adapters.py /app/services/execution-controller/adapters.py
 COPY --chown=10001:10001 services/execution-controller/controller.py /app/services/execution-controller/controller.py
+COPY --chown=10001:10001 services/execution-controller/reconciler.py /app/services/execution-controller/reconciler.py
 COPY --chown=10001:10001 runner/core /app/runner/core
 COPY --chown=10001:10001 runner/adapters /app/runner/adapters
 COPY --chown=10001:10001 runner/dispatcher.py /app/runner/dispatcher.py

@@ -74,7 +74,8 @@ fn main() {
     assert result.verdict == Verdict.COMPILE_ERROR
     assert result.tests_passed == 0
     assert result.error_message is not None
-    assert "error" in result.error_message
+    assert "rustup" not in result.error_message.lower()
+    assert "E0425" in result.error_message or "cannot find function" in result.error_message
 
 
 def test_rust_runner_time_limit():

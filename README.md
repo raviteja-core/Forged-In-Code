@@ -16,7 +16,7 @@ flowchart LR
     K[("Kafka / Redpanda v24.1.2<br/>(:9092 / :9644)")]
     S["Rust Scheduler<br/>(:9100)"]
     C["Execution Controller<br/>(:9102)"]
-    REC["Reconciler<br/>(execution-controller/reconciler.py, :9104)*"]
+    REC["Reconciler<br/>(execution-controller/reconciler.py, :9104)"]
     RC["Result Collector<br/>(:9103)"]
     subgraph K8S["Kubernetes Job Pod (forge-runner, gVisor / runsc)"]
         JG["judge container<br/>(/run/forgerun/attempt.json)"]
@@ -51,8 +51,6 @@ flowchart LR
     OT --> PR --> GF
     LO --> GF
 ```
-
-*\* `observability/prometheus/prometheus.yml` scrapes `8000`, `9100`, `9101`, `9102`, `9103`, `8889`, `9090`, and Redpanda `9644`; `:9104` is exposed by `services/execution-controller/reconciler.py` and is not yet configured as a scrape target.*
 
 Full component and topic topology: [`docs/architecture/overview.md`](docs/architecture/overview.md).
 
@@ -106,8 +104,8 @@ Screenshots have not been captured yet. Provisioned configuration in `observabil
 
 - **Telemetry pipeline:** OpenTelemetry Collector (`4317` gRPC, `4318` HTTP, `8889` Prometheus exporter), Prometheus (`9090`), Loki (`3100`), and Grafana (`3001`).
 - **8 Grafana dashboards** (`observability/dashboards/*.json`): `overview`, `api-control-plane`, `scheduler`, `execution-fleet`, `kafka`, `postgres-redis`, `security-sandbox`, `load-test`.
-- **34 Prometheus alert rules** across 5 groups in [`observability/alerts/forgerun-alerts.yml`](observability/alerts/forgerun-alerts.yml), linked to **8 operational runbooks** in [`docs/runbooks/README.md`](docs/runbooks/README.md).
-- **Metrics ports:** API `:8000`, Scheduler `:9100`, Outbox Publisher `:9101`, Execution Controller `:9102`, Result Collector `:9103`, Redpanda `:9644` (Reconciler `:9104` not yet in `prometheus.yml`).
+- **36 Prometheus alert rules** across 5 groups in [`observability/alerts/forgerun-alerts.yml`](observability/alerts/forgerun-alerts.yml), linked to **8 operational runbooks** in [`docs/runbooks/README.md`](docs/runbooks/README.md).
+- **Metrics ports:** API `:8000`, Scheduler `:9100`, Outbox Publisher `:9101`, Execution Controller `:9102`, Result Collector `:9103`, Reconciler `:9104`, Redpanda `:9644`.
 
 ## 8. Benchmark Results
 
@@ -204,7 +202,6 @@ Verified counts recorded in this session (Java tests skipped on host because `ja
 - **Per-attempt Kubernetes Jobs** trade pod startup latency for clean filesystem/process state and simple crash reconciliation.
 - **gVisor (`runsc`)** trades syscall overhead on I/O-heavy workloads for stronger host-kernel isolation.
 - **At-least-once delivery + idempotent consumers** avoids distributed two-phase commit complexity at the cost of explicit deduplication caches, unique constraints, and terminal-state guards.
-- **Reconciler scrape target:** `services/execution-controller/reconciler.py` serves `/metrics` on `:9104`, which is not yet added to `observability/prometheus/prometheus.yml`.
 
 ### Verified Host / Environment Limitations (`2026-12-31`)
 - No `javac`/`java` on the host (Java runner tests execute in Docker image `forgerun-runner-java:stage1b`).

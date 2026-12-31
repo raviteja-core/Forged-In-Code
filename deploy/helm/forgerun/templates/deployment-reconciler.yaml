@@ -1,0 +1,128 @@
+{{- if .Values.services.reconciler.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: forgerun-reconciler
+  namespace: {{ .Values.namespaces.control }}
+  labels:
+    {{- include "forgerun.labels" . | nindent 4 }}
+    app.kubernetes.io/component: reconciler
+spec:
+  replicas: {{ .Values.services.reconciler.replicaCount }}
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      {{- include "forgerun.selectorLabels" (dict "Release" .Release "component" "reconciler") | nindent 6 }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        {{- include "forgerun.labels" . | nindent 8 }}
+        app.kubernetes.io/component: reconciler
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: "/metrics"
+        prometheus.io/port: {{ .Values.services.reconciler.metricsPort | quote }}
+    spec:
+      serviceAccountName: forgerun-execution-controller
+      # Reuses the execution-controller SA scoped strictly to Jobs/Pods/ConfigMaps in forge-runner.
+      automountServiceAccountToken: true
+      terminationGracePeriodSeconds: {{ .Values.services.reconciler.terminationGracePeriodSeconds }}
+      nodeSelector:
+        {{- toYaml .Values.controlNodeSelector | nindent 8 }}
+      {{- with .Values.controlTolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- include "forgerun.podSecurityContext" . | nindent 8 }}
+      {{- include "forgerun.topologySpread" (dict "root" . "component" "reconciler") | nindent 6 }}
+      containers:
+        - name: reconciler
+          image: {{ include "forgerun.requireDigestImage" (dict "registry" .Values.global.registry "image" .Values.services.executionController.image "name" "services.executionController.image") | quote }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          command: ["python", "services/execution-controller/reconciler.py"]
+          ports:
+            - name: metrics
+              containerPort: {{ .Values.services.reconciler.metricsPort }}
+              protocol: TCP
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: "forgerun-reconciler"
+            - name: RECONCILER_METRICS_ADDR
+              value: {{ printf "0.0.0.0:%v" .Values.services.reconciler.metricsPort | quote }}
+            - name: RUNNER_NAMESPACE
+              value: {{ .Values.namespaces.runner | quote }}
+            - name: RECONCILER_MAX_RETRIES
+              value: {{ .Values.services.reconciler.env.maxRetries | quote }}
+            - name: RECONCILER_INTERVAL_SEC
+              value: {{ .Values.services.reconciler.env.intervalSec | quote }}
+            - name: RECONCILER_STALE_RUNNING_SEC
+              value: {{ .Values.services.reconciler.env.staleRunningSec | quote }}
+            - name: RECONCILER_STALE_QUEUED_SEC
+              value: {{ .Values.services.reconciler.env.staleQueuedSec | quote }}
+            - name: RECONCILER_TTL_GRACE_SEC
+              value: {{ .Values.services.reconciler.env.ttlGraceSec | quote }}
+            - name: RECONCILER_ENABLE_K8S_CLEANUP
+              value: {{ .Values.services.reconciler.env.enableK8sCleanup | quote }}
+            - name: RECONCILER_ENABLE_COMPLETION_REPAIR
+              value: {{ .Values.services.reconciler.env.enableCompletionRepair | quote }}
+          envFrom:
+            - configMapRef:
+                name: forgerun-common-config
+            - secretRef:
+                name: {{ .Values.secrets.existingSecret }}
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          securityContext:
+            {{- include "forgerun.containerSecurityContext" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.services.reconciler.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: "64Mi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: forgerun-reconciler
+  namespace: {{ .Values.namespaces.control }}
+  labels:
+    {{- include "forgerun.labels" . | nindent 4 }}
+    app.kubernetes.io/component: reconciler
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "forgerun.selectorLabels" (dict "Release" .Release "component" "reconciler") | nindent 4 }}
+  ports:
+    - name: metrics
+      port: {{ .Values.services.reconciler.metricsPort }}
+      targetPort: metrics
+      protocol: TCP
+{{- end }}

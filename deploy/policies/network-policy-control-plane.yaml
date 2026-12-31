@@ -22,7 +22,7 @@ spec:
       ports:
         - protocol: TCP
           port: 8000
-    # Allow Prometheus scraping (API, Scheduler, Outbox, Controller, Collector metrics)
+    # Allow Prometheus scraping (API, Scheduler, Outbox, Controller, Collector, Reconciler metrics)
     - from:
         - namespaceSelector:
             matchLabels:
@@ -40,6 +40,8 @@ spec:
           port: 9102
         - protocol: TCP
           port: 9103
+        - protocol: TCP
+          port: 9104
   egress:
     # Allow connection to PostgreSQL, Kafka, and Redis in forge-data
     - to:

@@ -223,6 +223,38 @@ services:
       maxReplicaCount: 8
     podIdentityRoleArn: ""
 
+  reconciler:
+    enabled: true
+    replicaCount: 1
+    metricsPort: 9104
+    terminationGracePeriodSeconds: 30
+    # Reuses services.executionController.image (services/execution-controller/Dockerfile).
+    env:
+      maxRetries: "2"
+      intervalSec: "15.0"
+      staleRunningSec: "120.0"
+      staleQueuedSec: "300.0"
+      ttlGraceSec: "120.0"
+      enableK8sCleanup: "true"
+      enableCompletionRepair: "true"
+    resources:
+      requests:
+        cpu: "100m"
+        memory: "128Mi"
+      limits:
+        cpu: "500m"
+        memory: "512Mi"
+    pdb:
+      enabled: false
+      minAvailable: 1
+    autoscaling:
+      enabled: false
+      minReplicas: 1
+      maxReplicas: 2
+      targetCPUUtilizationPercentage: 70
+    keda:
+      enabled: false
+
   resultCollector:
     enabled: true
     replicaCount: 2

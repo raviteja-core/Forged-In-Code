@@ -64,6 +64,11 @@ services:
       lagThreshold: "20"
       minReplicaCount: 3
       maxReplicaCount: 12
+  reconciler:
+    replicaCount: 2
+    pdb:
+      enabled: true
+      minAvailable: 1
   resultCollector:
     replicaCount: 3
     pdb:

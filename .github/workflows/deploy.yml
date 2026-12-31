@@ -28,6 +28,7 @@ env:
 jobs:
   build-sign-push:
     name: Build, Sign & Push (${{ matrix.name }})
+    if: github.event_name == 'workflow_dispatch' || vars.AWS_DEPLOY_ROLE_ARN != ''
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -35,22 +36,47 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        # Only Dockerfiles that currently exist in the repository are listed here.
-        # Add service entries once Dockerfiles land:
-        #   api, scheduler, execution-controller, result-collector, outbox-publisher, web
         include:
           - name: runner-python
             dockerfile: runner/images/python/Dockerfile
+            context: .
             ecr_repo: forgerun/runner-python
           - name: runner-cpp
             dockerfile: runner/images/cpp/Dockerfile
+            context: .
             ecr_repo: forgerun/runner-cpp
           - name: runner-java
             dockerfile: runner/images/java/Dockerfile
+            context: .
             ecr_repo: forgerun/runner-java
           - name: runner-rust
             dockerfile: runner/images/rust/Dockerfile
+            context: .
             ecr_repo: forgerun/runner-rust
+          - name: api
+            dockerfile: services/api/Dockerfile
+            context: .
+            ecr_repo: forgerun/api
+          - name: scheduler
+            dockerfile: services/scheduler/Dockerfile
+            context: .
+            ecr_repo: forgerun/scheduler
+          - name: execution-controller
+            dockerfile: services/execution-controller/Dockerfile
+            context: .
+            ecr_repo: forgerun/execution-controller
+          - name: result-collector
+            dockerfile: services/result-collector/Dockerfile
+            context: .
+            ecr_repo: forgerun/result-collector
+          - name: outbox-publisher
+            dockerfile: services/outbox-publisher/Dockerfile
+            context: .
+            ecr_repo: forgerun/outbox-publisher
+          - name: web
+            dockerfile: apps/web/Dockerfile
+            context: apps/web
+            ecr_repo: forgerun/web
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -75,7 +101,7 @@ jobs:
         id: build
         uses: docker/build-push-action@4f58ea79222b3b9dc2c8bbdd6debcef730109a75 # v6.9.0
         with:
-          context: .
+          context: ${{ matrix.context }}
           file: ${{ matrix.dockerfile }}
           push: true
           # Never publish mutable tags (:latest, :main, :master).
@@ -169,7 +195,7 @@ jobs:
         id: images
         run: |
           expected_registry=""
-          for name in runner-python runner-cpp runner-java runner-rust; do
+          for name in runner-python runner-cpp runner-java runner-rust api scheduler execution-controller result-collector outbox-publisher web; do
             file="digests/${name}.txt"
             if [ ! -f "$file" ]; then
               echo "Missing digest file: $file" >&2
@@ -232,8 +258,6 @@ jobs:
             echo "Invalid registry hostname: '${REGISTRY}'" >&2
             exit 1
           fi
-          # Service image digests (services.<svc>.image.digest) must be provided via
-          # values-staging.yaml or added here once service Dockerfiles land.
           helm upgrade --install "$HELM_RELEASE_NAME" "$HELM_CHART_PATH" \
             --namespace "$HELM_NAMESPACE" \
             --create-namespace \
@@ -245,7 +269,13 @@ jobs:
             --set-string "runner.images.python.digest=${{ steps.images.outputs.runner_python_digest }}" \
             --set-string "runner.images.cpp.digest=${{ steps.images.outputs.runner_cpp_digest }}" \
             --set-string "runner.images.java.digest=${{ steps.images.outputs.runner_java_digest }}" \
-            --set-string "runner.images.rust.digest=${{ steps.images.outputs.runner_rust_digest }}"
+            --set-string "runner.images.rust.digest=${{ steps.images.outputs.runner_rust_digest }}" \
+            --set-string "services.api.image.digest=${{ steps.images.outputs.api_digest }}" \
+            --set-string "services.scheduler.image.digest=${{ steps.images.outputs.scheduler_digest }}" \
+            --set-string "services.executionController.image.digest=${{ steps.images.outputs.execution_controller_digest }}" \
+            --set-string "services.resultCollector.image.digest=${{ steps.images.outputs.result_collector_digest }}" \
+            --set-string "services.outboxPublisher.image.digest=${{ steps.images.outputs.outbox_publisher_digest }}" \
+            --set-string "services.web.image.digest=${{ steps.images.outputs.web_digest }}"
 
       - name: Smoke test staging endpoints
         env:
@@ -301,7 +331,7 @@ jobs:
         id: images
         run: |
           expected_registry=""
-          for name in runner-python runner-cpp runner-java runner-rust; do
+          for name in runner-python runner-cpp runner-java runner-rust api scheduler execution-controller result-collector outbox-publisher web; do
             file="digests/${name}.txt"
             if [ ! -f "$file" ]; then
               echo "Missing digest file: $file" >&2
@@ -364,8 +394,6 @@ jobs:
             echo "Invalid registry hostname: '${REGISTRY}'" >&2
             exit 1
           fi
-          # Service image digests (services.<svc>.image.digest) must be provided via
-          # values-prod.yaml or added here once service Dockerfiles land.
           helm upgrade --install "$HELM_RELEASE_NAME" "$HELM_CHART_PATH" \
             --namespace "$HELM_NAMESPACE" \
             --create-namespace \
@@ -377,7 +405,13 @@ jobs:
             --set-string "runner.images.python.digest=${{ steps.images.outputs.runner_python_digest }}" \
             --set-string "runner.images.cpp.digest=${{ steps.images.outputs.runner_cpp_digest }}" \
             --set-string "runner.images.java.digest=${{ steps.images.outputs.runner_java_digest }}" \
-            --set-string "runner.images.rust.digest=${{ steps.images.outputs.runner_rust_digest }}"
+            --set-string "runner.images.rust.digest=${{ steps.images.outputs.runner_rust_digest }}" \
+            --set-string "services.api.image.digest=${{ steps.images.outputs.api_digest }}" \
+            --set-string "services.scheduler.image.digest=${{ steps.images.outputs.scheduler_digest }}" \
+            --set-string "services.executionController.image.digest=${{ steps.images.outputs.execution_controller_digest }}" \
+            --set-string "services.resultCollector.image.digest=${{ steps.images.outputs.result_collector_digest }}" \
+            --set-string "services.outboxPublisher.image.digest=${{ steps.images.outputs.outbox_publisher_digest }}" \
+            --set-string "services.web.image.digest=${{ steps.images.outputs.web_digest }}"
 
       - name: Smoke test production endpoints
         env:

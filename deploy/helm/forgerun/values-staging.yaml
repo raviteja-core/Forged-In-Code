@@ -45,6 +45,8 @@ services:
       maxReplicas: 4
   executionController:
     replicaCount: 2
+  reconciler:
+    replicaCount: 1
   resultCollector:
     replicaCount: 2
   outboxPublisher:

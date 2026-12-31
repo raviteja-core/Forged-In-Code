@@ -71,9 +71,7 @@ jobs:
       - name: Check Python formatting with Ruff
         run: ruff format --check packages/ services/ runner/ tests/
 
-      - name: Type-check Python with mypy (non-blocking until pre-existing typing/stubs resolved)
-        # Known pre-existing findings: missing third-party stubs & services/api/src/routes/submissions.py:499 (Result.rowcount)
-        continue-on-error: true
+      - name: Type-check Python with mypy
         run: |
           MYPYPATH=packages/contracts/python mypy \
             --explicit-package-bases \
@@ -578,18 +576,37 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Only Dockerfiles that currently exist in the repository are listed here.
-        # Pending service Dockerfiles (add once created):
-        #   api, scheduler, execution-controller, result-collector, outbox-publisher, web
         include:
           - name: runner-python
             dockerfile: runner/images/python/Dockerfile
+            context: .
           - name: runner-cpp
             dockerfile: runner/images/cpp/Dockerfile
+            context: .
           - name: runner-java
             dockerfile: runner/images/java/Dockerfile
+            context: .
           - name: runner-rust
             dockerfile: runner/images/rust/Dockerfile
+            context: .
+          - name: api
+            dockerfile: services/api/Dockerfile
+            context: .
+          - name: scheduler
+            dockerfile: services/scheduler/Dockerfile
+            context: .
+          - name: execution-controller
+            dockerfile: services/execution-controller/Dockerfile
+            context: .
+          - name: result-collector
+            dockerfile: services/result-collector/Dockerfile
+            context: .
+          - name: outbox-publisher
+            dockerfile: services/outbox-publisher/Dockerfile
+            context: .
+          - name: web
+            dockerfile: apps/web/Dockerfile
+            context: apps/web
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -600,7 +617,7 @@ jobs:
       - name: Build container image (local load for scanning)
         uses: docker/build-push-action@4f58ea79222b3b9dc2c8bbdd6debcef730109a75 # v6.9.0
         with:
-          context: .
+          context: ${{ matrix.context }}
           file: ${{ matrix.dockerfile }}
           load: true
           push: false

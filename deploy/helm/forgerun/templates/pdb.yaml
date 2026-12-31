@@ -2,6 +2,7 @@
   (dict "name" "api" "cfg" .Values.services.api)
   (dict "name" "scheduler" "cfg" .Values.services.scheduler)
   (dict "name" "execution-controller" "cfg" .Values.services.executionController)
+  (dict "name" "reconciler" "cfg" .Values.services.reconciler)
   (dict "name" "result-collector" "cfg" .Values.services.resultCollector)
   (dict "name" "outbox-publisher" "cfg" .Values.services.outboxPublisher)
   (dict "name" "web" "cfg" .Values.services.web)
