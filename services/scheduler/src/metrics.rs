@@ -47,6 +47,7 @@ pub struct SchedulerMetrics {
     pub queue_depth: AtomicI64,
     pub active_tenants: AtomicI64,
     pub global_running: AtomicI64,
+    pub pending_offsets: AtomicI64,
     latency: Mutex<LatencyHistogram>,
 }
 
@@ -69,6 +70,7 @@ impl SchedulerMetrics {
             queue_depth: AtomicI64::new(0),
             active_tenants: AtomicI64::new(0),
             global_running: AtomicI64::new(0),
+            pending_offsets: AtomicI64::new(0),
             latency: Mutex::new(LatencyHistogram::default()),
         }
     }
@@ -104,6 +106,10 @@ impl SchedulerMetrics {
             .store(snap.active_tenants as i64, Ordering::Relaxed);
         self.global_running
             .store(snap.global_running as i64, Ordering::Relaxed);
+    }
+
+    pub fn set_pending_offsets(&self, count: usize) {
+        self.pending_offsets.store(count as i64, Ordering::Relaxed);
     }
 
     pub fn render_prometheus(&self) -> String {
@@ -168,6 +174,11 @@ impl SchedulerMetrics {
                 "forgerun_scheduler_global_running",
                 "Current number of globally running attempts tracked by scheduler",
                 self.global_running.load(Ordering::Relaxed),
+            ),
+            (
+                "forgerun_scheduler_pending_offsets",
+                "Current number of uncommitted Kafka offsets tracked by watermark tracker",
+                self.pending_offsets.load(Ordering::Relaxed),
             ),
         ];
 
@@ -303,6 +314,7 @@ mod tests {
         });
         m.publish_errors_total.fetch_add(1, Ordering::Relaxed);
         m.redis_errors_total.fetch_add(5, Ordering::Relaxed);
+        m.set_pending_offsets(7);
         m.observe_scheduling_latency_secs(0.004);
 
         let body = m.render_prometheus();
@@ -317,6 +329,7 @@ mod tests {
             "forgerun_scheduler_queue_depth 4",
             "forgerun_scheduler_active_tenants 2",
             "forgerun_scheduler_global_running 2",
+            "forgerun_scheduler_pending_offsets 7",
             "forgerun_scheduler_scheduling_latency_seconds_bucket{le=\"0.005\"} 1",
             "forgerun_scheduler_scheduling_latency_seconds_count 1",
         ] {

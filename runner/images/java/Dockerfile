@@ -22,7 +22,8 @@ RUN printf 'from forgerun_contracts.enums import FailureType, Language, Verdict\
     printf '#!/bin/sh\nexec /opt/forgerun-venv/bin/python3 /opt/forgerun/runner/entrypoint.py "$@"\n' > /usr/local/bin/forgerun-runner && \
     chmod 755 /opt/forgerun/runner/entrypoint.py /usr/local/bin/forgerun-runner
 
-RUN rm -rf /usr/bin/chfn /usr/bin/chsh /usr/bin/passwd
+RUN rm -rf /usr/bin/chfn /usr/bin/chsh /usr/bin/passwd && \
+    find / -xdev \( -perm -4000 -o -perm -2000 \) -type f -exec chmod a-s {} + || true
 
 WORKDIR /workspace
 USER 10001:10001

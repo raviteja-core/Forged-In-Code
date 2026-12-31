@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
@@ -93,7 +94,81 @@ async fn send_to_deadletter(
     }
 }
 
-fn sync_metrics(engine: &SchedulerEngine, metrics: &SchedulerMetrics) {
+fn sync_backpressure_pause(
+    consumer: &StreamConsumer,
+    offsets: &OffsetWatermarkTracker,
+    submission_topic: &str,
+    paused: &mut HashSet<TopicPartition>,
+) {
+    let (to_pause, to_resume) = offsets.partitions_to_pause_and_resume(submission_topic, paused);
+
+    if !to_pause.is_empty() {
+        let mut tpl = TopicPartitionList::new();
+        for tp in &to_pause {
+            tpl.add_partition(&tp.topic, tp.partition);
+        }
+        match consumer.pause(&tpl) {
+            Ok(()) => {
+                for tp in to_pause {
+                    warn!(
+                        service = SERVICE_NAME,
+                        event = "submission_partition_paused",
+                        topic = %tp.topic,
+                        partition = tp.partition,
+                        pending_offsets = offsets.partition_pending_offsets_count(&tp),
+                        max_pending_per_partition = offsets.max_pending_per_partition(),
+                        "Paused backpressured submission.created partition while keeping execution.completed active"
+                    );
+                    paused.insert(tp);
+                }
+            }
+            Err(err) => {
+                warn!(
+                    service = SERVICE_NAME,
+                    event = "submission_partition_pause_failed",
+                    error = %err,
+                    "Failed to pause backpressured submission.created partitions"
+                );
+            }
+        }
+    }
+
+    if !to_resume.is_empty() {
+        let mut tpl = TopicPartitionList::new();
+        for tp in &to_resume {
+            tpl.add_partition(&tp.topic, tp.partition);
+        }
+        match consumer.resume(&tpl) {
+            Ok(()) => {
+                for tp in to_resume {
+                    info!(
+                        service = SERVICE_NAME,
+                        event = "submission_partition_resumed",
+                        topic = %tp.topic,
+                        partition = tp.partition,
+                        pending_offsets = offsets.partition_pending_offsets_count(&tp),
+                        "Resumed submission.created partition after pending offsets drained"
+                    );
+                    paused.remove(&tp);
+                }
+            }
+            Err(err) => {
+                warn!(
+                    service = SERVICE_NAME,
+                    event = "submission_partition_resume_failed",
+                    error = %err,
+                    "Failed to resume submission.created partitions"
+                );
+            }
+        }
+    }
+}
+
+fn sync_metrics(
+    engine: &SchedulerEngine,
+    offsets: &OffsetWatermarkTracker,
+    metrics: &SchedulerMetrics,
+) {
     metrics.sync_engine_snapshot(EngineSnapshot {
         total_enqueued: engine.total_enqueued,
         total_scheduled: engine.total_scheduled,
@@ -104,6 +179,7 @@ fn sync_metrics(engine: &SchedulerEngine, metrics: &SchedulerMetrics) {
         active_tenants: engine.active_tenants_count(),
         global_running: engine.global_running_count(),
     });
+    metrics.set_pending_offsets(offsets.pending_offsets_count());
 }
 
 async fn flush_ready(
@@ -252,6 +328,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut engine = SchedulerEngine::new(config.clone());
     let mut offsets = OffsetWatermarkTracker::new();
+    let mut paused_partitions: HashSet<TopicPartition> = HashSet::new();
     let mut retry_tick = tokio::time::interval(Duration::from_secs(1));
     retry_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
@@ -290,26 +367,34 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 info!(service = SERVICE_NAME, event = "scheduler_shutdown_signal", "Received shutdown signal, flushing producer and committing ready watermarks");
                 break;
             }
-            _ = retry_tick.tick(), if engine.pending_tasks_count() > 0 => {
-                let (_, touched_user) = flush_ready(
-                    &mut engine,
-                    &mut offsets,
-                    &consumer,
-                    &producer,
-                    &metrics,
-                    &config.topic_execution_scheduled,
-                    Utc::now(),
-                )
-                .await;
-                sync_metrics(&engine, &metrics);
-                if let Some(uid) = touched_user {
-                    redis_sync.sync_user_state(
-                        uid,
-                        config.per_user_max_concurrency,
-                        engine.user_running_count(&uid),
-                        engine.pending_tasks_count(),
-                    );
+            _ = retry_tick.tick(), if engine.pending_tasks_count() > 0 || !paused_partitions.is_empty() || offsets.is_backpressured() => {
+                if engine.pending_tasks_count() > 0 {
+                    let (_, touched_user) = flush_ready(
+                        &mut engine,
+                        &mut offsets,
+                        &consumer,
+                        &producer,
+                        &metrics,
+                        &config.topic_execution_scheduled,
+                        Utc::now(),
+                    )
+                    .await;
+                    if let Some(uid) = touched_user {
+                        redis_sync.sync_user_state(
+                            uid,
+                            config.per_user_max_concurrency,
+                            engine.user_running_count(&uid),
+                            engine.pending_tasks_count(),
+                        );
+                    }
                 }
+                sync_backpressure_pause(
+                    &consumer,
+                    &offsets,
+                    &config.topic_submission_created,
+                    &mut paused_partitions,
+                );
+                sync_metrics(&engine, &offsets, &metrics);
             }
             recv_res = consumer.recv() => {
                 let msg = match recv_res {
@@ -498,7 +583,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     touched_user = flush_user;
                 }
 
-                sync_metrics(&engine, &metrics);
+                sync_backpressure_pause(
+                    &consumer,
+                    &offsets,
+                    &config.topic_submission_created,
+                    &mut paused_partitions,
+                );
+                sync_metrics(&engine, &offsets, &metrics);
 
                 if let Some(uid) = touched_user {
                     redis_sync.sync_user_state(

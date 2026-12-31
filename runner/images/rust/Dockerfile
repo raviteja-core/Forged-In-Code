@@ -22,7 +22,9 @@ RUN printf 'from forgerun_contracts.enums import FailureType, Language, Verdict\
     printf '#!/bin/sh\nexec /opt/forgerun-venv/bin/python3 /opt/forgerun/runner/entrypoint.py "$@"\n' > /usr/local/bin/forgerun-runner && \
     chmod 755 /opt/forgerun/runner/entrypoint.py /usr/local/bin/forgerun-runner
 
-RUN rm -rf /usr/bin/chfn /usr/bin/chsh /usr/bin/passwd
+RUN rm -rf /usr/bin/chfn /usr/bin/chsh /usr/bin/passwd && \
+    ln -sf /usr/local/rustup/toolchains/*/bin/rustc /usr/local/bin/rustc && \
+    find / -xdev \( -perm -4000 -o -perm -2000 \) -type f -exec chmod a-s {} + || true
 
 WORKDIR /workspace
 USER 10001:10001
@@ -30,6 +32,6 @@ USER 10001:10001
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     FORGERUN_DISABLE_UNSHARE=1 \
-    PATH="/usr/local/cargo/bin:/usr/local/bin:/usr/bin:/bin"
+    PATH="/usr/local/bin:/usr/bin:/bin"
 
 ENTRYPOINT ["/usr/local/bin/forgerun-runner"]

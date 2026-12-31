@@ -21,8 +21,9 @@ RUN printf 'from forgerun_contracts.enums import FailureType, Language, Verdict\
     chmod 755 /opt/forgerun/runner/entrypoint.py && \
     ln -sf /opt/forgerun/runner/entrypoint.py /usr/local/bin/forgerun-runner
 
-# Remove extraneous tools to minimize attack surface.
-RUN rm -rf /var/lib/apt/lists/* /root/.cache /usr/bin/chfn /usr/bin/chsh /usr/bin/passwd
+# Remove extraneous tools and strip leftover setuid/setgid bits (defense-in-depth).
+RUN rm -rf /var/lib/apt/lists/* /root/.cache /usr/bin/chfn /usr/bin/chsh /usr/bin/passwd && \
+    find / -xdev \( -perm -4000 -o -perm -2000 \) -type f -exec chmod a-s {} + || true
 
 WORKDIR /workspace
 USER 10001:10001
