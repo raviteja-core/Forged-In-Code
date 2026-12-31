@@ -17,11 +17,12 @@ ENV VITE_API_BASE_URL=${VITE_API_BASE_URL}
 
 RUN npm run build
 
-FROM nginxinc/nginx-unprivileged:1.27-alpine@sha256:65e3e85dbaed8ba248841d9d58a899b6197106c23cb0ff1a132b7bfe0547e4c0 AS runtime
+FROM nginxinc/nginx-unprivileged:1.29-alpine-slim@sha256:59678856b05324b7f6371f26eb1520be7fcd8bdc8ab380fc4913db8503e5a842 AS runtime
 
 USER root
 
-RUN addgroup -g 10001 -S forgerun && \
+RUN apk upgrade --no-cache && \
+    addgroup -g 10001 -S forgerun && \
     adduser -u 10001 -S -G forgerun -H -s /sbin/nologin forgerun && \
     mkdir -p /var/cache/nginx /var/run /tmp /usr/share/nginx/html && \
     chown -R 10001:10001 /var/cache/nginx /var/run /tmp /usr/share/nginx/html && \
