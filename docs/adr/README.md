@@ -16,3 +16,4 @@ This directory documents the foundational architectural decisions for the ForgeR
 | [ADR-008](ADR-008-dedicated-runner-node-group.md) | Dedicated Runner Node Group with Taints and Tolerations | Accepted | 2026-09-28 |
 | [ADR-009](ADR-009-managed-aws-services.md) | Managed AWS Services (RDS, ElastiCache, EKS) with Terraform IaC | Accepted | 2026-09-28 |
 | [ADR-010](ADR-010-sse-status-streaming.md) | Server-Sent Events (SSE) for Real-Time Execution Status Updates | Accepted | 2026-09-28 |
+| [ADR-011](ADR-011-two-container-judge-sandbox-isolation.md) | Two-Container Judge and Sandbox Isolation for Hidden Test Cases | Accepted | 2026-12-30 |
