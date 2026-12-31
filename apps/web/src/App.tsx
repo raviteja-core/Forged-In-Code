@@ -1,20 +1,63 @@
-import React from "react";
+import React, { useState } from "react";
+import { AuthProvider } from "./auth";
+import { AuthModal } from "./components/AuthModal";
+import { HistoryView } from "./components/HistoryView";
+import { SystemView } from "./components/SystemView";
+import { TopBar, type AppView } from "./components/TopBar";
+import { WorkbenchView } from "./components/WorkbenchView";
+
+const AppShell: React.FC = () => {
+  const [activeView, setActiveView] = useState<AppView>("workbench");
+  const [selectedProblemSlug, setSelectedProblemSlug] = useState<string | null>(null);
+  const [workbenchKey, setWorkbenchKey] = useState(0);
+
+  const handleOpenProblem = (slug: string) => {
+    setSelectedProblemSlug(slug);
+    setWorkbenchKey((k) => k + 1);
+    setActiveView("workbench");
+  };
+
+  return (
+    <div className="app-shell">
+      <TopBar activeView={activeView} onChangeView={setActiveView} />
+
+      <div
+        style={{
+          display: activeView === "workbench" ? "flex" : "none",
+          flex: 1,
+          minHeight: 0,
+          flexDirection: "column",
+          overflow: "hidden",
+        }}
+      >
+        <WorkbenchView
+          key={workbenchKey}
+          initialProblemSlug={selectedProblemSlug}
+          onSelectProblemSlug={setSelectedProblemSlug}
+        />
+      </div>
+
+      {activeView === "history" && (
+        <main className="main-content">
+          <HistoryView onOpenProblem={handleOpenProblem} />
+        </main>
+      )}
+
+      {activeView === "system" && (
+        <main className="main-content">
+          <SystemView />
+        </main>
+      )}
+
+      <AuthModal />
+    </div>
+  );
+};
 
 export const App: React.FC = () => {
   return (
-    <div style={{ padding: "2rem", maxWidth: "1200px", margin: "0 auto" }}>
-      <header style={{ borderBottom: "1px solid var(--border-subtle)", paddingBottom: "1rem", marginBottom: "2rem" }}>
-        <h1 style={{ color: "var(--accent-cyan)", margin: 0, fontSize: "1.8rem" }}>ForgeRun</h1>
-        <p style={{ color: "var(--text-muted)", marginTop: "0.5rem" }}>
-          Distributed Online Judge & Sandboxed Code Execution Engine
-        </p>
-      </header>
-      <main>
-        <div style={{ backgroundColor: "var(--bg-secondary)", border: "1px solid var(--border-subtle)", borderRadius: "8px", padding: "1.5rem" }}>
-          <h2>System Status</h2>
-          <p>Phase 0 Foundation Initialized. Ready for Phase 1 Vertical Slice.</p>
-        </div>
-      </main>
-    </div>
+    <AuthProvider>
+      <AppShell />
+    </AuthProvider>
   );
 };
