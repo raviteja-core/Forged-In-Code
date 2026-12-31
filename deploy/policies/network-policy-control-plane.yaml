@@ -22,16 +22,24 @@ spec:
       ports:
         - protocol: TCP
           port: 8000
-    # Allow Prometheus scraping (API + Scheduler metrics)
+    # Allow Prometheus scraping (API, Scheduler, Outbox, Controller, Collector metrics)
     - from:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: forge-observability
       ports:
         - protocol: TCP
+          port: 8000
+        - protocol: TCP
           port: 9090
         - protocol: TCP
           port: 9100
+        - protocol: TCP
+          port: 9101
+        - protocol: TCP
+          port: 9102
+        - protocol: TCP
+          port: 9103
   egress:
     # Allow connection to PostgreSQL, Kafka, and Redis in forge-data
     - to:

@@ -1,3 +1,7 @@
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+
 receivers:
   otlp:
     protocols:
@@ -7,6 +11,15 @@ receivers:
         endpoint: 0.0.0.0:4318
 
 processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 512
+    spike_limit_mib: 128
+  resource/loki_labels:
+    attributes:
+      - action: insert
+        key: loki.resource.labels
+        value: service.name
   batch:
     timeout: 1s
     send_batch_size: 256
@@ -15,22 +28,26 @@ exporters:
   prometheus:
     endpoint: 0.0.0.0:8889
     namespace: forgerun
-  logging:
+    send_timestamps: false
+  debug:
     verbosity: normal
-  otlphttp/loki:
-    endpoint: http://loki:3100/otlp
+  # Pin to native Loki push API for grafana/loki:2.9.5 (/otlp/v1/logs requires Loki 3.0+)
+  loki:
+    endpoint: http://loki:3100/loki/api/v1/push
 
 service:
+  extensions: [health_check]
   pipelines:
     traces:
+      # Local Compose has no Tempo/Jaeger backend yet; export traces to debug stdout only.
       receivers: [otlp]
-      processors: [batch]
-      exporters: [logging]
+      processors: [memory_limiter, batch]
+      exporters: [debug]
     metrics:
       receivers: [otlp]
-      processors: [batch]
-      exporters: [prometheus, logging]
+      processors: [memory_limiter, batch]
+      exporters: [prometheus, debug]
     logs:
       receivers: [otlp]
-      processors: [batch]
-      exporters: [otlphttp/loki, logging]
+      processors: [memory_limiter, resource/loki_labels, batch]
+      exporters: [loki, debug]

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import time
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -66,11 +67,13 @@ async def test_outbox_publisher_publishes_to_kafka():
             ev = res.scalar_one()
             assert ev.published_at is not None
 
-        # Verify event received from Kafka
+        # Verify event received from Kafka (deadline-bounded so historical topic records don't cut off scan)
         found = False
-        for _ in range(100):
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline:
+            remaining = max(0.5, min(2.0, deadline - time.monotonic()))
             try:
-                msg = await asyncio.wait_for(consumer.getone(), timeout=2.0)
+                msg = await asyncio.wait_for(consumer.getone(), timeout=remaining)
             except asyncio.TimeoutError:
                 break
             data = json.loads(msg.value.decode("utf-8"))

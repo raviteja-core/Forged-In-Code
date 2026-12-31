@@ -1,0 +1,421 @@
+groups:
+  - name: forgerun-api
+    interval: 15s
+    rules:
+      - alert: ForgeRunApiDown
+        expr: up{job="forgerun-api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: forgerun-api
+        annotations:
+          summary: "ForgeRun API target is down"
+          description: "Prometheus cannot scrape forgerun-api ({{ $labels.instance }}) for more than 1 minute."
+          runbook_url: "docs/runbooks/deployment-rollback.md"
+
+      - alert: ForgeRunApiHighErrorRate
+        expr: |
+          (
+            sum(rate(forgerun_http_requests_total{status=~"5.."}[5m]))
+            / clamp_min(sum(rate(forgerun_http_requests_total[5m])), 0.001)
+          ) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+          service: forgerun-api
+        annotations:
+          summary: "ForgeRun API 5xx error rate exceeds 5%"
+          description: "API 5xx ratio is {{ $value | humanizePercentage }} over the last 5 minutes."
+          runbook_url: "docs/runbooks/deployment-rollback.md"
+
+      - alert: ForgeRunApiHighLatencyP95
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le) (rate(forgerun_http_request_duration_seconds_bucket[5m]))
+          ) > 0.5
+        for: 5m
+        labels:
+          severity: warning
+          service: forgerun-api
+        annotations:
+          summary: "ForgeRun API p95 latency exceeds 500ms"
+          description: "API p95 HTTP latency is {{ $value | humanizeDuration }} over the last 5 minutes."
+          runbook_url: "docs/runbooks/high-queue-depth.md"
+
+      - alert: ForgeRunApiRedisErrors
+        expr: sum(rate(forgerun_redis_errors_total[5m])) > 0.1
+        for: 2m
+        labels:
+          severity: warning
+          service: forgerun-api
+        annotations:
+          summary: "ForgeRun API experiencing Redis errors"
+          description: "API Redis error rate is {{ $value | printf \"%.2f\" }}/s across operations."
+          runbook_url: "docs/runbooks/redis-outage.md"
+
+  - name: forgerun-scheduler
+    interval: 15s
+    rules:
+      - alert: ForgeRunSchedulerDown
+        expr: up{job="forgerun-scheduler"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: forgerun-scheduler
+        annotations:
+          summary: "ForgeRun scheduler is down"
+          description: "Prometheus cannot scrape forgerun-scheduler ({{ $labels.instance }}) for more than 1 minute."
+          runbook_url: "docs/runbooks/scheduler-crash-recovery.md"
+
+      - alert: ForgeRunSchedulerHighQueueDepth
+        expr: max(forgerun_scheduler_queue_depth) > 500
+        for: 5m
+        labels:
+          severity: warning
+          service: forgerun-scheduler
+        annotations:
+          summary: "Scheduler queue depth elevated (> 500)"
+          description: "Pending submission attempts reached {{ $value }} for over 5 minutes."
+          runbook_url: "docs/runbooks/high-queue-depth.md"
+
+      - alert: ForgeRunSchedulerCriticalQueueDepth
+        expr: max(forgerun_scheduler_queue_depth) > 2000
+        for: 2m
+        labels:
+          severity: critical
+          service: forgerun-scheduler
+        annotations:
+          summary: "Scheduler queue depth critical (> 2000)"
+          description: "Pending submission attempts reached {{ $value }} for over 2 minutes."
+          runbook_url: "docs/runbooks/high-queue-depth.md"
+
+      - alert: ForgeRunSchedulerQueueFullRejections
+        expr: sum(increase(forgerun_scheduler_queue_full_total[5m])) > 0
+        for: 1m
+        labels:
+          severity: warning
+          service: forgerun-scheduler
+        annotations:
+          summary: "Scheduler rejecting submissions due to full per-user queue"
+          description: "{{ $value | printf \"%.0f\" }} enqueue attempts were rejected in the last 5 minutes."
+          runbook_url: "docs/runbooks/high-queue-depth.md"
+
+      - alert: ForgeRunSchedulerPublishErrors
+        expr: sum(rate(forgerun_scheduler_publish_errors_total[5m])) > 0
+        for: 2m
+        labels:
+          severity: critical
+          service: forgerun-scheduler
+        annotations:
+          summary: "Scheduler failing to publish execution.scheduled events"
+          description: "Kafka publish error rate is {{ $value | printf \"%.2f\" }}/s."
+          runbook_url: "docs/runbooks/scheduler-crash-recovery.md"
+
+      - alert: ForgeRunSchedulerRedisErrors
+        expr: sum(rate(forgerun_scheduler_redis_errors_total[5m])) > 0.1
+        for: 2m
+        labels:
+          severity: warning
+          service: forgerun-scheduler
+        annotations:
+          summary: "Scheduler Redis hot-state sync errors"
+          description: "Scheduler Redis error rate is {{ $value | printf \"%.2f\" }}/s; degraded to local state."
+          runbook_url: "docs/runbooks/redis-outage.md"
+
+      - alert: ForgeRunSchedulerHighLatencyP95
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le) (rate(forgerun_scheduler_scheduling_latency_seconds_bucket[5m]))
+          ) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+          service: forgerun-scheduler
+        annotations:
+          summary: "Scheduler p95 decision latency exceeds 100ms"
+          description: "Scheduling latency p95 is {{ $value | humanizeDuration }} over the last 5 minutes."
+          runbook_url: "docs/runbooks/high-queue-depth.md"
+
+      - alert: ForgeRunSchedulerDedupEvictions
+        expr: sum(rate(forgerun_scheduler_dedup_evictions_total[5m])) > 1
+        for: 5m
+        labels:
+          severity: warning
+          service: forgerun-scheduler
+        annotations:
+          summary: "Scheduler deduplication cache evicting entries rapidly"
+          description: "Dedup cache eviction rate is {{ $value | printf \"%.2f\" }}/s; duplicate suppression window is shrinking."
+          runbook_url: "docs/runbooks/scheduler-crash-recovery.md"
+
+  - name: forgerun-execution
+    interval: 15s
+    rules:
+      - alert: ForgeRunExecutionControllerDown
+        expr: up{job="forgerun-execution-controller"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: forgerun-execution-controller
+        annotations:
+          summary: "ForgeRun execution controller is down"
+          description: "Prometheus cannot scrape forgerun-execution-controller ({{ $labels.instance }}) for more than 1 minute."
+          runbook_url: "docs/runbooks/stale-attempts-reconciliation.md"
+
+      - alert: ForgeRunResultCollectorDown
+        expr: up{job="forgerun-result-collector"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: forgerun-result-collector
+        annotations:
+          summary: "ForgeRun result collector is down"
+          description: "Prometheus cannot scrape forgerun-result-collector ({{ $labels.instance }}) for more than 1 minute."
+          runbook_url: "docs/runbooks/stale-attempts-reconciliation.md"
+
+      - alert: ForgeRunControllerErrorsHigh
+        expr: sum(rate(forgerun_controller_errors_total[5m])) > 0.1
+        for: 3m
+        labels:
+          severity: warning
+          service: forgerun-execution-controller
+        annotations:
+          summary: "Execution controller error rate elevated"
+          description: "Controller errors are occurring at {{ $value | printf \"%.2f\" }}/s across stages."
+          runbook_url: "docs/runbooks/stale-attempts-reconciliation.md"
+
+      - alert: ForgeRunControllerRetriesHigh
+        expr: sum(rate(forgerun_controller_retries_total[5m])) > 0.5
+        for: 5m
+        labels:
+          severity: warning
+          service: forgerun-execution-controller
+        annotations:
+          summary: "Execution controller retry rate elevated"
+          description: "Controller retries are occurring at {{ $value | printf \"%.2f\" }}/s."
+          runbook_url: "docs/runbooks/stale-attempts-reconciliation.md"
+
+      - alert: ForgeRunControllerJobDurationP95High
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le) (rate(forgerun_controller_job_duration_seconds_bucket[5m]))
+          ) > 20
+        for: 5m
+        labels:
+          severity: warning
+          service: forgerun-execution-controller
+        annotations:
+          summary: "Execution job p95 duration exceeds 20s"
+          description: "Controller job duration p95 is {{ $value | humanizeDuration }} (approaching 30s activeDeadlineSeconds)."
+          runbook_url: "docs/runbooks/stale-attempts-reconciliation.md"
+
+      - alert: ForgeRunCollectorErrorsHigh
+        expr: sum(rate(forgerun_collector_errors_total[5m])) > 0.1
+        for: 3m
+        labels:
+          severity: warning
+          service: forgerun-result-collector
+        annotations:
+          summary: "Result collector error rate elevated"
+          description: "Collector errors are occurring at {{ $value | printf \"%.2f\" }}/s."
+          runbook_url: "docs/runbooks/stale-attempts-reconciliation.md"
+
+      - alert: ForgeRunCollectorInfraFailureRateHigh
+        expr: |
+          (
+            sum(rate(forgerun_collector_finalized_total{verdict=~"INFRASTRUCTURE_FAILURE|SANDBOX_ERROR"}[5m]))
+            / clamp_min(sum(rate(forgerun_collector_finalized_total[5m])), 0.001)
+          ) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+          service: forgerun-result-collector
+        annotations:
+          summary: "Infrastructure/sandbox failure verdict ratio exceeds 5%"
+          description: "INFRASTRUCTURE_FAILURE and SANDBOX_ERROR represent {{ $value | humanizePercentage }} of finalized attempts."
+          runbook_url: "docs/runbooks/stale-attempts-reconciliation.md"
+
+  - name: forgerun-kafka-outbox
+    interval: 15s
+    rules:
+      - alert: ForgeRunOutboxPublisherDown
+        expr: up{job="forgerun-outbox-publisher"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: forgerun-outbox-publisher
+        annotations:
+          summary: "ForgeRun outbox publisher is down"
+          description: "Prometheus cannot scrape forgerun-outbox-publisher ({{ $labels.instance }}) for more than 1 minute."
+          runbook_url: "docs/runbooks/postgres-failover.md"
+
+      - alert: ForgeRunOutboxPendingBacklog
+        expr: max(forgerun_outbox_pending_rows) > 100
+        for: 5m
+        labels:
+          severity: warning
+          service: forgerun-outbox-publisher
+        annotations:
+          summary: "Outbox pending rows backlog exceeds 100"
+          description: "{{ $value }} unpublished rows remain in outbox_events for over 5 minutes."
+          runbook_url: "docs/runbooks/kafka-lag-and-dlq.md"
+
+      - alert: ForgeRunOutboxPublishErrors
+        expr: sum(rate(forgerun_outbox_publish_errors_total[5m])) > 0
+        for: 2m
+        labels:
+          severity: critical
+          service: forgerun-outbox-publisher
+        annotations:
+          summary: "Outbox publisher failing to emit events to Kafka"
+          description: "Outbox publish errors occurring at {{ $value | printf \"%.2f\" }}/s."
+          runbook_url: "docs/runbooks/kafka-lag-and-dlq.md"
+
+      - alert: ForgeRunRedpandaDown
+        expr: up{job="redpanda"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: redpanda
+        annotations:
+          summary: "Redpanda broker metrics target is down"
+          description: "Prometheus cannot scrape redpanda ({{ $labels.instance }}) for more than 1 minute."
+          runbook_url: "docs/runbooks/kafka-lag-and-dlq.md"
+
+      - alert: ForgeRunRedpandaUnavailablePartitions
+        expr: sum(redpanda_cluster_unavailable_partitions) > 0
+        for: 1m
+        labels:
+          severity: critical
+          service: redpanda
+        annotations:
+          summary: "Redpanda has unavailable partitions"
+          description: "{{ $value }} partition(s) lack quorum among replicas."
+          runbook_url: "docs/runbooks/kafka-lag-and-dlq.md"
+
+      - alert: ForgeRunRedpandaUnderReplicatedReplicas
+        expr: sum(redpanda_kafka_under_replicated_replicas) > 0
+        for: 5m
+        labels:
+          severity: warning
+          service: redpanda
+        annotations:
+          summary: "Redpanda has under-replicated replicas"
+          description: "{{ $value }} replica(s) are lagging behind leader high watermark."
+          runbook_url: "docs/runbooks/kafka-lag-and-dlq.md"
+
+      - alert: ForgeRunRedpandaDiskSpaceAlert
+        expr: max(redpanda_storage_disk_free_space_alert) > 0
+        for: 2m
+        labels:
+          severity: critical
+          service: redpanda
+        annotations:
+          summary: "Redpanda low disk space alert active"
+          description: "redpanda_storage_disk_free_space_alert is {{ $value }} (1=Low Space, 2=Degraded)."
+          runbook_url: "docs/runbooks/kafka-lag-and-dlq.md"
+
+      - alert: ForgeRunRedpandaDiskFreeLow
+        expr: |
+          (
+            redpanda_storage_disk_free_bytes
+            / clamp_min(redpanda_storage_disk_total_bytes, 1)
+          ) < 0.15
+        for: 5m
+        labels:
+          severity: warning
+          service: redpanda
+        annotations:
+          summary: "Redpanda free disk space below 15%"
+          description: "Available disk ratio on {{ $labels.instance }} is {{ $value | humanizePercentage }}."
+          runbook_url: "docs/runbooks/kafka-lag-and-dlq.md"
+
+      - alert: ForgeRunRedpandaProduceLatencyP99High
+        expr: |
+          histogram_quantile(
+            0.99,
+            sum by (le) (rate(redpanda_kafka_request_latency_seconds_bucket{redpanda_request="produce"}[5m]))
+          ) > 0.25
+        for: 5m
+        labels:
+          severity: warning
+          service: redpanda
+        annotations:
+          summary: "Redpanda produce latency p99 exceeds 250ms"
+          description: "Produce request p99 latency is {{ $value | humanizeDuration }} over the last 5 minutes."
+          runbook_url: "docs/runbooks/kafka-lag-and-dlq.md"
+
+  - name: forgerun-security
+    interval: 15s
+    rules:
+      - alert: ForgeRunRateLimitRejectionsSpike
+        expr: sum(rate(forgerun_rate_limit_rejected_total[5m])) > 5
+        for: 2m
+        labels:
+          severity: warning
+          service: forgerun-api
+        annotations:
+          summary: "API rate limit rejection spike"
+          description: "Requests are being rejected by rate limiter at {{ $value | printf \"%.2f\" }}/s."
+          runbook_url: "docs/runbooks/sandbox-security-incident.md"
+
+      - alert: ForgeRunAuthFailureSpike
+        expr: sum(rate(forgerun_auth_events_total{outcome="failure"}[5m])) > 1
+        for: 2m
+        labels:
+          severity: warning
+          service: forgerun-api
+        annotations:
+          summary: "Elevated authentication failure rate"
+          description: "Authentication failures occurring at {{ $value | printf \"%.2f\" }}/s."
+          runbook_url: "docs/runbooks/sandbox-security-incident.md"
+
+      - alert: ForgeRunSandboxTimeoutOrOomSpike
+        expr: |
+          (
+            sum(rate(forgerun_collector_finalized_total{verdict=~"TIME_LIMIT|MEMORY_LIMIT|OUTPUT_LIMIT"}[5m]))
+            / clamp_min(sum(rate(forgerun_collector_finalized_total[5m])), 0.001)
+          ) > 0.4
+        for: 5m
+        labels:
+          severity: warning
+          service: forgerun-result-collector
+        annotations:
+          summary: "Abnormal spike in resource-limit verdicts"
+          description: "TIME_LIMIT/MEMORY_LIMIT/OUTPUT_LIMIT represent {{ $value | humanizePercentage }} of finalized attempts (possible DoS/fork-bomb/resource-exhaustion probe)."
+          runbook_url: "docs/runbooks/sandbox-security-incident.md"
+
+      - alert: ForgeRunSandboxErrorBurst
+        expr: sum(increase(forgerun_collector_finalized_total{verdict="SANDBOX_ERROR"}[5m])) >= 5
+        for: 1m
+        labels:
+          severity: critical
+          service: forgerun-result-collector
+        annotations:
+          summary: "Burst of SANDBOX_ERROR verdicts detected"
+          description: "{{ $value | printf \"%.0f\" }} attempts ended with SANDBOX_ERROR in the last 5 minutes; investigate potential sandbox runtime or policy violation."
+          runbook_url: "docs/runbooks/sandbox-security-incident.md"
+
+      - alert: ForgeRunRedpandaSecurityAuditErrors
+        expr: sum(rate(redpanda_security_audit_errors_total[5m])) > 0
+        for: 2m
+        labels:
+          severity: critical
+          service: redpanda
+        annotations:
+          summary: "Redpanda security audit log errors"
+          description: "Audit log publish errors occurring at {{ $value | printf \"%.2f\" }}/s."
+          runbook_url: "docs/runbooks/sandbox-security-incident.md"
+
+      - alert: ForgeRunRedpandaAuthzDenials
+        expr: sum(rate(redpanda_authorization_result{type="deny"}[5m])) > 0.1
+        for: 2m
+        labels:
+          severity: warning
+          service: redpanda
+        annotations:
+          summary: "Redpanda authorization denials detected"
+          description: "Broker denied authorization at {{ $value | printf \"%.2f\" }}/s (type=\"deny\")."
+          runbook_url: "docs/runbooks/sandbox-security-incident.md"

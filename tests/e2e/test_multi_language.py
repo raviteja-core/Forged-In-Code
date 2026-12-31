@@ -1,3 +1,4 @@
+import shutil
 from uuid import uuid4
 
 import pytest
@@ -6,11 +7,18 @@ from httpx import ASGITransport, AsyncClient
 from services.api.src.db.seed import DEFAULT_PROBLEM_ID, seed_initial_data
 from services.api.src.db.session import AsyncSessionLocal
 from services.api.src.main import app
-from tests.e2e.test_vertical_slice import run_pipeline_step
+from tests.e2e.test_vertical_slice import (
+    E2EPipeline,
+    e2e_pipeline,  # noqa: F401
+    get_auth_context,
+    run_pipeline_step,
+)
+
+JAVA_AVAILABLE = shutil.which("javac") is not None and shutil.which("java") is not None
 
 
 @pytest.mark.asyncio
-async def test_cpp_pipeline_accepted():
+async def test_cpp_pipeline_accepted(e2e_pipeline: E2EPipeline):  # noqa: F811
     async with AsyncSessionLocal() as session:
         await seed_initial_data(session)
 
@@ -46,8 +54,10 @@ int main() {
 """
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        auth_headers, _ = await get_auth_context(client, e2e_pipeline)
         resp = await client.post(
             "/api/v1/submissions",
+            headers=auth_headers,
             json={
                 "problem_id": str(DEFAULT_PROBLEM_ID),
                 "language": "cpp",
@@ -59,29 +69,29 @@ int main() {
         sub_id = resp.json()["submission_id"]
         attempt_id = resp.json()["attempt_id"]
 
-        # Run pipeline step
-        await run_pipeline_step(sub_id, attempt_id)
+        await run_pipeline_step(sub_id, attempt_id, e2e_pipeline)
 
-        # Verify final verdict
-        resp_detail = await client.get(f"/api/v1/submissions/{sub_id}")
+        resp_detail = await client.get(f"/api/v1/submissions/{sub_id}", headers=auth_headers)
         assert resp_detail.status_code == 200
         detail = resp_detail.json()
         assert detail["status"] == "COMPLETED"
         assert detail["verdict"] == "ACCEPTED"
         assert detail["language"] == "cpp"
-        assert len(detail["test_results"]) == 3
+        assert len(detail["test_results"]) == 5
 
 
 @pytest.mark.asyncio
-async def test_cpp_pipeline_compile_error():
+async def test_cpp_pipeline_compile_error(e2e_pipeline: E2EPipeline):  # noqa: F811
     async with AsyncSessionLocal() as session:
         await seed_initial_data(session)
 
     bad_cpp = "int main() { syntax_error; return 0; }"
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        auth_headers, _ = await get_auth_context(client, e2e_pipeline)
         resp = await client.post(
             "/api/v1/submissions",
+            headers=auth_headers,
             json={
                 "problem_id": str(DEFAULT_PROBLEM_ID),
                 "language": "cpp",
@@ -93,9 +103,9 @@ async def test_cpp_pipeline_compile_error():
         sub_id = resp.json()["submission_id"]
         attempt_id = resp.json()["attempt_id"]
 
-        await run_pipeline_step(sub_id, attempt_id)
+        await run_pipeline_step(sub_id, attempt_id, e2e_pipeline)
 
-        resp_detail = await client.get(f"/api/v1/submissions/{sub_id}")
+        resp_detail = await client.get(f"/api/v1/submissions/{sub_id}", headers=auth_headers)
         assert resp_detail.status_code == 200
         detail = resp_detail.json()
         assert detail["status"] == "COMPLETED"
@@ -103,8 +113,12 @@ async def test_cpp_pipeline_compile_error():
         assert len(detail["test_results"]) == 0
 
 
+@pytest.mark.skipif(
+    not JAVA_AVAILABLE,
+    reason="javac/java not installed on host (Java verified in forgerun-runner-java:stage1b Docker image)",
+)
 @pytest.mark.asyncio
-async def test_java_pipeline_accepted():
+async def test_java_pipeline_accepted(e2e_pipeline: E2EPipeline):  # noqa: F811
     async with AsyncSessionLocal() as session:
         await seed_initial_data(session)
 
@@ -141,8 +155,10 @@ public class Solution {
 """
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        auth_headers, _ = await get_auth_context(client, e2e_pipeline)
         resp = await client.post(
             "/api/v1/submissions",
+            headers=auth_headers,
             json={
                 "problem_id": str(DEFAULT_PROBLEM_ID),
                 "language": "java",
@@ -154,27 +170,33 @@ public class Solution {
         sub_id = resp.json()["submission_id"]
         attempt_id = resp.json()["attempt_id"]
 
-        await run_pipeline_step(sub_id, attempt_id)
+        await run_pipeline_step(sub_id, attempt_id, e2e_pipeline)
 
-        resp_detail = await client.get(f"/api/v1/submissions/{sub_id}")
+        resp_detail = await client.get(f"/api/v1/submissions/{sub_id}", headers=auth_headers)
         assert resp_detail.status_code == 200
         detail = resp_detail.json()
         assert detail["status"] == "COMPLETED"
         assert detail["verdict"] == "ACCEPTED"
         assert detail["language"] == "java"
-        assert len(detail["test_results"]) == 3
+        assert len(detail["test_results"]) == 5
 
 
+@pytest.mark.skipif(
+    not JAVA_AVAILABLE,
+    reason="javac/java not installed on host (Java verified in forgerun-runner-java:stage1b Docker image)",
+)
 @pytest.mark.asyncio
-async def test_java_pipeline_compile_error():
+async def test_java_pipeline_compile_error(e2e_pipeline: E2EPipeline):  # noqa: F811
     async with AsyncSessionLocal() as session:
         await seed_initial_data(session)
 
     bad_java = "public class Solution { invalid_code }"
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        auth_headers, _ = await get_auth_context(client, e2e_pipeline)
         resp = await client.post(
             "/api/v1/submissions",
+            headers=auth_headers,
             json={
                 "problem_id": str(DEFAULT_PROBLEM_ID),
                 "language": "java",
@@ -186,9 +208,9 @@ async def test_java_pipeline_compile_error():
         sub_id = resp.json()["submission_id"]
         attempt_id = resp.json()["attempt_id"]
 
-        await run_pipeline_step(sub_id, attempt_id)
+        await run_pipeline_step(sub_id, attempt_id, e2e_pipeline)
 
-        resp_detail = await client.get(f"/api/v1/submissions/{sub_id}")
+        resp_detail = await client.get(f"/api/v1/submissions/{sub_id}", headers=auth_headers)
         assert resp_detail.status_code == 200
         detail = resp_detail.json()
         assert detail["status"] == "COMPLETED"
@@ -197,7 +219,7 @@ async def test_java_pipeline_compile_error():
 
 
 @pytest.mark.asyncio
-async def test_rust_pipeline_accepted():
+async def test_rust_pipeline_accepted(e2e_pipeline: E2EPipeline):  # noqa: F811
     async with AsyncSessionLocal() as session:
         await seed_initial_data(session)
 
@@ -239,8 +261,10 @@ fn main() {
 """
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        auth_headers, _ = await get_auth_context(client, e2e_pipeline)
         resp = await client.post(
             "/api/v1/submissions",
+            headers=auth_headers,
             json={
                 "problem_id": str(DEFAULT_PROBLEM_ID),
                 "language": "rust",
@@ -252,27 +276,29 @@ fn main() {
         sub_id = resp.json()["submission_id"]
         attempt_id = resp.json()["attempt_id"]
 
-        await run_pipeline_step(sub_id, attempt_id)
+        await run_pipeline_step(sub_id, attempt_id, e2e_pipeline)
 
-        resp_detail = await client.get(f"/api/v1/submissions/{sub_id}")
+        resp_detail = await client.get(f"/api/v1/submissions/{sub_id}", headers=auth_headers)
         assert resp_detail.status_code == 200
         detail = resp_detail.json()
         assert detail["status"] == "COMPLETED"
         assert detail["verdict"] == "ACCEPTED"
         assert detail["language"] == "rust"
-        assert len(detail["test_results"]) == 3
+        assert len(detail["test_results"]) == 5
 
 
 @pytest.mark.asyncio
-async def test_rust_pipeline_compile_error():
+async def test_rust_pipeline_compile_error(e2e_pipeline: E2EPipeline):  # noqa: F811
     async with AsyncSessionLocal() as session:
         await seed_initial_data(session)
 
     bad_rust = "fn main() { invalid_rust_syntax; }"
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        auth_headers, _ = await get_auth_context(client, e2e_pipeline)
         resp = await client.post(
             "/api/v1/submissions",
+            headers=auth_headers,
             json={
                 "problem_id": str(DEFAULT_PROBLEM_ID),
                 "language": "rust",
@@ -284,9 +310,9 @@ async def test_rust_pipeline_compile_error():
         sub_id = resp.json()["submission_id"]
         attempt_id = resp.json()["attempt_id"]
 
-        await run_pipeline_step(sub_id, attempt_id)
+        await run_pipeline_step(sub_id, attempt_id, e2e_pipeline)
 
-        resp_detail = await client.get(f"/api/v1/submissions/{sub_id}")
+        resp_detail = await client.get(f"/api/v1/submissions/{sub_id}", headers=auth_headers)
         assert resp_detail.status_code == 200
         detail = resp_detail.json()
         assert detail["status"] == "COMPLETED"
