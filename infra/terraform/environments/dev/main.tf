@@ -112,18 +112,18 @@ module "redis" {
 module "iam" {
   source = "../../modules/iam"
 
-  name_prefix                        = local.name_prefix
-  cluster_name                       = module.eks.cluster_name
-  artifacts_bucket_arn               = module.s3.bucket_arn
-  s3_kms_key_arn                     = module.s3.kms_key_arn
-  db_secret_arn                      = module.rds.master_user_secret_arn
-  redis_secret_arn                   = module.redis.auth_token_secret_arn
-  app_secrets_kms_key_arns           = [module.rds.kms_key_arn, module.redis.kms_key_arn]
-  ecr_repository_arns                = values(module.ecr.repository_arns)
-  create_github_oidc_provider        = var.create_github_oidc_provider
-  existing_github_oidc_provider_arn  = var.existing_github_oidc_provider_arn
-  github_repository                  = var.github_repository
-  github_environments                = ["dev"]
-  eks_cluster_arn                    = module.eks.cluster_arn
-  tags                               = local.common_tags
+  name_prefix                       = local.name_prefix
+  cluster_name                      = module.eks.cluster_name
+  artifacts_bucket_arn              = module.s3.bucket_arn
+  s3_kms_key_arn                    = module.s3.kms_key_arn
+  db_secret_arn                     = module.rds.master_user_secret_arn
+  redis_secret_arn                  = module.redis.auth_token_secret_arn
+  app_secrets_kms_key_arns          = [module.rds.kms_key_arn, module.redis.kms_key_arn]
+  ecr_repository_arns               = values(module.ecr.repository_arns)
+  create_github_oidc_provider       = var.create_github_oidc_provider
+  existing_github_oidc_provider_arn = var.existing_github_oidc_provider_arn
+  github_repository                 = var.github_repository
+  github_environments               = ["dev"]
+  eks_cluster_arn                   = module.eks.cluster_arn
+  tags                              = local.common_tags
 }

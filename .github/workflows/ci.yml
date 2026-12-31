@@ -333,7 +333,12 @@ jobs:
           done
 
       - name: Run E2E test suite
-        run: pytest tests/e2e/ -v
+        run: |
+          if ! unshare --map-user=65534 --map-group=65534 -n -- true 2>/dev/null; then
+            echo "::notice::Host unshare lacks --map-user=65534 (util-linux < 2.40); disabling unshare only for ephemeral CI local-dev test fixtures."
+            export FORGERUN_DISABLE_UNSHARE=1
+          fi
+          pytest tests/e2e/ -v
 
       - name: Dump scheduler logs on failure
         if: failure()
@@ -379,8 +384,47 @@ jobs:
         # Tag matches RUNNER_IMAGE in tests/security/test_process_limits.py
         run: docker build -f runner/images/python/Dockerfile -t forgerun-runner-python:stage1a .
 
-      - name: Run security test suite
-        run: pytest tests/security/ -v
+      - name: Run fork-bomb container limit test
+        run: pytest tests/security/test_process_limits.py::test_fork_bomb_mitigated -v
+
+      - name: Run remaining security tests inside hardened container
+        # Ubuntu 24.04 util-linux 2.39.3 lacks `unshare --map-user=65534`, so rather than
+        # weakening runner/core/manifest.py to `unshare -r -n`, execute the Python/C++/Rust
+        # security probes inside a non-root, network-none, cap-drop-ALL, read-only container.
+        run: |
+          docker build -t forgerun-security-suite:ci -f - . <<'EOF'
+          FROM python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2
+          RUN apt-get update && \
+              apt-get install -y --no-install-recommends g++ rustc && \
+              rm -rf /var/lib/apt/lists/*
+          RUN pip install --no-cache-dir pydantic==2.14.4 pydantic-settings pytest
+          RUN groupadd -g 10001 runner && \
+              useradd -u 10001 -g runner -m -s /sbin/nologin runner && \
+              mkdir -p /workspace /tmp && \
+              chown -R runner:runner /workspace /tmp && \
+              chmod 700 /workspace /tmp
+          COPY packages/contracts/python /opt/forgerun/packages/contracts/python
+          COPY runner /opt/forgerun/runner
+          COPY pyproject.toml /opt/forgerun/pyproject.toml
+          WORKDIR /opt/forgerun
+          ENV PYTHONPATH="/opt/forgerun:/opt/forgerun/packages/contracts/python" \
+              FORGERUN_DISABLE_UNSHARE=1 \
+              PYTHONDONTWRITEBYTECODE=1
+          USER 10001:10001
+          EOF
+          docker run --rm \
+            --network none \
+            --read-only \
+            --cap-drop ALL \
+            --security-opt no-new-privileges \
+            --pids-limit 64 \
+            --memory 1g \
+            --user 10001:10001 \
+            -v "${PWD}/tests/security:/opt/forgerun/tests/security:ro" \
+            --tmpfs /workspace:rw,nosuid,nodev,uid=10001,gid=10001,mode=0700 \
+            --tmpfs /tmp:rw,nosuid,nodev,uid=10001,gid=10001,mode=0700 \
+            forgerun-security-suite:ci \
+            pytest -o cache_dir=/tmp/.pytest_cache tests/security/ -v -k "not test_fork_bomb_mitigated"
 
   build-frontend:
     name: Build Frontend (apps/web)

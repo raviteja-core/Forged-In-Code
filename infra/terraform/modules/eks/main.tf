@@ -435,7 +435,7 @@ resource "aws_eks_node_group" "runner" {
   instance_types  = var.runner_node_instance_types
   capacity_type   = "ON_DEMAND"
   # When a custom pre-baked gVisor runner AMI is passed via runner_ami_id, EKS requires CUSTOM.
-  ami_type        = var.runner_ami_id != null ? "CUSTOM" : "AL2023_x86_64_STANDARD"
+  ami_type = var.runner_ami_id != null ? "CUSTOM" : "AL2023_x86_64_STANDARD"
 
   launch_template {
     id      = aws_launch_template.runner.id

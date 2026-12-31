@@ -7,6 +7,8 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends python3 python3-venv && \
     python3 -m venv /opt/forgerun-venv && \
     /opt/forgerun-venv/bin/pip install --no-cache-dir pydantic==2.14.4 && \
+    /opt/forgerun-venv/bin/pip uninstall -y setuptools && \
+    rm -f /usr/share/python-wheels/setuptools-*.whl && \
     rm -rf /var/lib/apt/lists/* /root/.cache
 
 RUN groupadd -g 10001 runner && \

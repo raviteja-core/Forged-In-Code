@@ -54,21 +54,21 @@ resource "aws_db_parameter_group" "this" {
 resource "aws_db_instance" "this" {
   identifier = "${var.name_prefix}-postgres"
 
-  engine                      = "postgres"
-  engine_version              = var.engine_version
-  auto_minor_version_upgrade  = true
-  instance_class              = var.instance_class
-  allocated_storage           = var.allocated_storage
-  max_allocated_storage       = var.max_allocated_storage
-  storage_type                = "gp3"
-  storage_encrypted           = true
-  kms_key_id                  = aws_kms_key.rds.arn
+  engine                     = "postgres"
+  engine_version             = var.engine_version
+  auto_minor_version_upgrade = true
+  instance_class             = var.instance_class
+  allocated_storage          = var.allocated_storage
+  max_allocated_storage      = var.max_allocated_storage
+  storage_type               = "gp3"
+  storage_encrypted          = true
+  kms_key_id                 = aws_kms_key.rds.arn
 
-  db_name                     = var.database_name
-  username                    = var.master_username
+  db_name  = var.database_name
+  username = var.master_username
   # Native Secrets Manager rotation — no password ever stored in Terraform vars or state.
-  manage_master_user_password = true
-  master_user_secret_kms_key_id = aws_kms_key.rds.arn
+  manage_master_user_password         = true
+  master_user_secret_kms_key_id       = aws_kms_key.rds.arn
   iam_database_authentication_enabled = true
 
   db_subnet_group_name   = aws_db_subnet_group.this.name
