@@ -1,0 +1,45 @@
+{
+  "slug": "valid-parentheses",
+  "title": "Valid Parentheses",
+  "difficulty": "EASY",
+  "status": "PUBLISHED",
+  "version": 1,
+  "runtime_manifest": {
+    "language": "python",
+    "entrypoint": "solution.py",
+    "supported_languages": ["python", "cpp", "java", "rust"],
+    "time_limit_ms": 2000,
+    "memory_limit_mb": 256,
+    "max_output_bytes": 65536,
+    "statement_md": "Given a string `s` containing only the characters `'('`, `')'`, `'{'`, `'}'`, `'['`, and `']'`, determine if the input string is valid.\n\nA string is valid if:\n1. Open brackets are closed by the same type of brackets.\n2. Open brackets are closed in the correct order.\n3. Every close bracket has a corresponding open bracket of the same type.\n\n### Input Format\n- Line 1: The bracket string `s`.\n\n### Output Format\n- Print `true` if valid, otherwise `false`.",
+    "constraints": [
+      "1 <= s.length <= 10^4",
+      "s consists only of parentheses characters '()[]{}'."
+    ],
+    "examples": [
+      {
+        "input": "()[]{}\n",
+        "output": "true",
+        "explanation": "Every opening bracket is matched and closed in order."
+      },
+      {
+        "input": "([)]\n",
+        "output": "false",
+        "explanation": "Brackets are interleaved in invalid order."
+      }
+    ],
+    "starter_code": {
+      "python": "import sys\n\ndef solve() -> None:\n    s = sys.stdin.read().strip()\n    pairs = {\")\": \"(\", \"]\": \"[\", \"}\": \"{\"}\n    stack: list[str] = []\n    for ch in s:\n        if ch in pairs:\n            if not stack or stack.pop() != pairs[ch]:\n                print(\"false\")\n                return\n        else:\n            stack.append(ch)\n    print(\"true\" if not stack else \"false\")\n\nif __name__ == \"__main__\":\n    solve()\n",
+      "cpp": "#include <iostream>\n#include <stack>\n#include <string>\n\nint main() {\n    std::string s;\n    if (!(std::cin >> s)) return 0;\n    std::stack<char> st;\n    for (char ch : s) {\n        if (ch == '(' || ch == '[' || ch == '{') {\n            st.push(ch);\n        } else {\n            if (st.empty()) { std::cout << \"false\\n\"; return 0; }\n            char top = st.top(); st.pop();\n            if ((ch == ')' && top != '(') || (ch == ']' && top != '[') || (ch == '}' && top != '{')) {\n                std::cout << \"false\\n\"; return 0;\n            }\n        }\n    }\n    std::cout << (st.empty() ? \"true\" : \"false\") << \"\\n\";\n    return 0;\n}\n",
+      "java": "import java.io.*;\nimport java.util.*;\n\npublic class Solution {\n    public static void main(String[] args) throws Exception {\n        BufferedReader br = new BufferedReader(new InputStreamReader(System.in));\n        String s = br.readLine();\n        if (s == null) return;\n        s = s.trim();\n        Deque<Character> stack = new ArrayDeque<>();\n        for (char ch : s.toCharArray()) {\n            if (ch == '(' || ch == '[' || ch == '{') {\n                stack.push(ch);\n            } else {\n                if (stack.isEmpty()) { System.out.println(\"false\"); return; }\n                char top = stack.pop();\n                if ((ch == ')' && top != '(') || (ch == ']' && top != '[') || (ch == '}' && top != '{')) {\n                    System.out.println(\"false\"); return;\n                }\n            }\n        }\n        System.out.println(stack.isEmpty() ? \"true\" : \"false\");\n    }\n}\n",
+      "rust": "use std::io::{self, Read};\n\nfn main() {\n    let mut input = String::new();\n    io::stdin().read_to_string(&mut input).unwrap();\n    let s = input.trim();\n    let mut stack: Vec<char> = Vec::new();\n    for ch in s.chars() {\n        match ch {\n            '(' | '[' | '{' => stack.push(ch),\n            ')' => if stack.pop() != Some('(') { println!(\"false\"); return; },\n            ']' => if stack.pop() != Some('[') { println!(\"false\"); return; },\n            '}' => if stack.pop() != Some('{') { println!(\"false\"); return; },\n            _ => {}\n        }\n    }\n    println!(\"{}\", if stack.is_empty() { \"true\" } else { \"false\" });\n}\n"
+    },
+    "test_cases": [
+      { "input": "()\n", "expected_output": "true" },
+      { "input": "()[]{}\n", "expected_output": "true" },
+      { "input": "(]\n", "expected_output": "false" },
+      { "input": "([)]\n", "expected_output": "false" },
+      { "input": "{[]}\n", "expected_output": "true" }
+    ]
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "slug": "longest-substring",
+  "title": "Longest Substring Without Repeating Characters",
+  "difficulty": "MEDIUM",
+  "status": "PUBLISHED",
+  "version": 1,
+  "runtime_manifest": {
+    "language": "python",
+    "entrypoint": "solution.py",
+    "supported_languages": ["python", "cpp", "java", "rust"],
+    "time_limit_ms": 2000,
+    "memory_limit_mb": 256,
+    "max_output_bytes": 65536,
+    "statement_md": "Given a string `s`, find the length of the **longest substring** without repeating characters.\n\n### Input Format\n- Line 1: A single string `s`.\n\n### Output Format\n- A single integer: the maximum length of a substring with all distinct characters.",
+    "constraints": [
+      "1 <= s.length <= 10^5",
+      "s consists of printable ASCII characters."
+    ],
+    "examples": [
+      {
+        "input": "abcabcbb\n",
+        "output": "3",
+        "explanation": "The answer is 'abc', with length 3."
+      },
+      {
+        "input": "pwwkew\n",
+        "output": "3",
+        "explanation": "The answer is 'wke', with length 3."
+      }
+    ],
+    "starter_code": {
+      "python": "import sys\n\ndef solve() -> None:\n    s = sys.stdin.read().rstrip(\"\\r\\n\")\n    last: dict[str, int] = {}\n    left = 0\n    best = 0\n    for right, ch in enumerate(s):\n        if ch in last and last[ch] >= left:\n            left = last[ch] + 1\n        last[ch] = right\n        best = max(best, right - left + 1)\n    print(best)\n\nif __name__ == \"__main__\":\n    solve()\n",
+      "cpp": "#include <algorithm>\n#include <iostream>\n#include <string>\n#include <unordered_map>\n\nint main() {\n    std::string s;\n    if (!std::getline(std::cin, s)) return 0;\n    std::unordered_map<char, int> last;\n    int left = 0, best = 0;\n    for (int right = 0; right < static_cast<int>(s.size()); ++right) {\n        char ch = s[right];\n        if (auto it = last.find(ch); it != last.end() && it->second >= left) {\n            left = it->second + 1;\n        }\n        last[ch] = right;\n        best = std::max(best, right - left + 1);\n    }\n    std::cout << best << \"\\n\";\n    return 0;\n}\n",
+      "java": "import java.io.*;\nimport java.util.*;\n\npublic class Solution {\n    public static void main(String[] args) throws Exception {\n        BufferedReader br = new BufferedReader(new InputStreamReader(System.in));\n        String s = br.readLine();\n        if (s == null) return;\n        Map<Character, Integer> last = new HashMap<>();\n        int left = 0, best = 0;\n        for (int right = 0; right < s.length(); right++) {\n            char ch = s.charAt(right);\n            if (last.containsKey(ch) && last.get(ch) >= left) {\n                left = last.get(ch) + 1;\n            }\n            last.put(ch, right);\n            best = Math.max(best, right - left + 1);\n        }\n        System.out.println(best);\n    }\n}\n",
+      "rust": "use std::collections::HashMap;\nuse std::io::{self, Read};\n\nfn main() {\n    let mut input = String::new();\n    io::stdin().read_to_string(&mut input).unwrap();\n    let s = input.trim_end_matches(&['\\r', '\\n'][..]);\n    let mut last: HashMap<char, usize> = HashMap::new();\n    let mut left: usize = 0;\n    let mut best: usize = 0;\n    for (right, ch) in s.chars().enumerate() {\n        if let Some(&prev) = last.get(&ch) {\n            if prev >= left { left = prev + 1; }\n        }\n        last.insert(ch, right);\n        best = best.max(right - left + 1);\n    }\n    println!(\"{}\", best);\n}\n"
+    },
+    "test_cases": [
+      { "input": "abcabcbb\n", "expected_output": "3" },
+      { "input": "bbbbb\n", "expected_output": "1" },
+      { "input": "pwwkew\n", "expected_output": "3" },
+      { "input": "dvdf\n", "expected_output": "3" },
+      { "input": "abcdefg\n", "expected_output": "7" }
+    ]
+  }
+}

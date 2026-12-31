@@ -1,0 +1,46 @@
+{
+  "slug": "binary-search",
+  "title": "Binary Search",
+  "difficulty": "EASY",
+  "status": "PUBLISHED",
+  "version": 1,
+  "runtime_manifest": {
+    "language": "python",
+    "entrypoint": "solution.py",
+    "supported_languages": ["python", "cpp", "java", "rust"],
+    "time_limit_ms": 2000,
+    "memory_limit_mb": 256,
+    "max_output_bytes": 65536,
+    "statement_md": "Given an array of integers `nums` sorted in strictly ascending order and an integer `target`, write a function to search `target` in `nums`. If `target` exists, print its **0-based index**. Otherwise, print `-1`.\n\nYou must achieve `O(log n)` runtime complexity.\n\n### Input Format\n- Line 1: Space-separated sorted integers (`nums`).\n- Line 2: A single integer (`target`).\n\n### Output Format\n- A single integer: the index of `target`, or `-1` if absent.",
+    "constraints": [
+      "1 <= nums.length <= 10^5",
+      "-10^9 <= nums[i], target <= 10^9",
+      "All integers in nums are unique and sorted in ascending order."
+    ],
+    "examples": [
+      {
+        "input": "-1 0 3 5 9 12\n9\n",
+        "output": "4",
+        "explanation": "9 exists at index 4."
+      },
+      {
+        "input": "-1 0 3 5 9 12\n2\n",
+        "output": "-1",
+        "explanation": "2 is not present in nums."
+      }
+    ],
+    "starter_code": {
+      "python": "import sys\n\ndef solve() -> None:\n    lines = sys.stdin.read().splitlines()\n    if len(lines) < 2:\n        return\n    nums = list(map(int, lines[0].split()))\n    target = int(lines[1].strip())\n    lo, hi = 0, len(nums) - 1\n    while lo <= hi:\n        mid = (lo + hi) // 2\n        if nums[mid] == target:\n            print(mid)\n            return\n        if nums[mid] < target:\n            lo = mid + 1\n        else:\n            hi = mid - 1\n    print(-1)\n\nif __name__ == \"__main__\":\n    solve()\n",
+      "cpp": "#include <iostream>\n#include <sstream>\n#include <string>\n#include <vector>\n\nint main() {\n    std::string line;\n    if (!std::getline(std::cin, line)) return 0;\n    std::istringstream iss(line);\n    std::vector<long long> nums;\n    long long x;\n    while (iss >> x) nums.push_back(x);\n    long long target;\n    std::cin >> target;\n    int lo = 0, hi = static_cast<int>(nums.size()) - 1;\n    while (lo <= hi) {\n        int mid = lo + (hi - lo) / 2;\n        if (nums[mid] == target) { std::cout << mid << \"\\n\"; return 0; }\n        if (nums[mid] < target) lo = mid + 1;\n        else hi = mid - 1;\n    }\n    std::cout << -1 << \"\\n\";\n    return 0;\n}\n",
+      "java": "import java.io.*;\n\npublic class Solution {\n    public static void main(String[] args) throws Exception {\n        BufferedReader br = new BufferedReader(new InputStreamReader(System.in));\n        String line1 = br.readLine();\n        String line2 = br.readLine();\n        if (line1 == null || line2 == null) return;\n        String[] parts = line1.trim().split(\"\\\\s+\");\n        long[] nums = new long[parts.length];\n        for (int i = 0; i < parts.length; i++) nums[i] = Long.parseLong(parts[i]);\n        long target = Long.parseLong(line2.trim());\n        int lo = 0, hi = nums.length - 1;\n        while (lo <= hi) {\n            int mid = lo + (hi - lo) / 2;\n            if (nums[mid] == target) { System.out.println(mid); return; }\n            if (nums[mid] < target) lo = mid + 1;\n            else hi = mid - 1;\n        }\n        System.out.println(-1);\n    }\n}\n",
+      "rust": "use std::io::{self, Read};\n\nfn main() {\n    let mut input = String::new();\n    io::stdin().read_to_string(&mut input).unwrap();\n    let mut lines = input.lines();\n    let nums: Vec<i64> = match lines.next() {\n        Some(l) => l.split_whitespace().map(|s| s.parse().unwrap()).collect(),\n        None => return,\n    };\n    let target: i64 = lines.next().unwrap().trim().parse().unwrap();\n    let (mut lo, mut hi): (isize, isize) = (0, nums.len() as isize - 1);\n    while lo <= hi {\n        let mid = lo + (hi - lo) / 2;\n        let v = nums[mid as usize];\n        if v == target { println!(\"{}\", mid); return; }\n        if v < target { lo = mid + 1; } else { hi = mid - 1; }\n    }\n    println!(\"-1\");\n}\n"
+    },
+    "test_cases": [
+      { "input": "-1 0 3 5 9 12\n9\n", "expected_output": "4" },
+      { "input": "-1 0 3 5 9 12\n2\n", "expected_output": "-1" },
+      { "input": "5\n5\n", "expected_output": "0" },
+      { "input": "5\n-5\n", "expected_output": "-1" },
+      { "input": "1 3 5 7 9 11 13\n1\n", "expected_output": "0" }
+    ]
+  }
+}
