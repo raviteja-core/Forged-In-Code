@@ -16,5 +16,6 @@ tests/
 infra/
 deploy/
 observability/
-services/
+services/*/tests/
+packages/contracts/python/tests/
 *.md
